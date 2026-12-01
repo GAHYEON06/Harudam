@@ -11,7 +11,7 @@ try {
     if ((& node --version) -notmatch '^v22\.') { throw "Use Node 22, or pass -NodeDirectory pointing to its folder." }
     $env:TEST_PROJECT_ID = "demo-harudam"
     if ($Action -eq "test") {
-        & npm run test:parser --prefix functions
+        & npm run test:unit --prefix functions
         if ($LASTEXITCODE -ne 0) { throw "Parser tests failed." }
         & firebase emulators:exec --project demo-harudam --only auth,firestore,functions "node functions/testbackend.js"
     } else {

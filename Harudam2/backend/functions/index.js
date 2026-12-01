@@ -307,6 +307,7 @@ const WRITE_ACTIONS = new Set([
   "setSchedule",
   "removeSchedule",
   "reorderSchedule",
+  "saveSchedule",
 ]);
 
 exports.travelApi = onCall(
@@ -600,6 +601,47 @@ exports.travelApi = onCall(
               );
             }
 
+            trip.placesConfirmed = true;
+            break;
+          }
+
+          // Validate every assignment before changing the trip in this transaction.
+          case "saveSchedule": {
+            const schedules = data.schedules;
+            if (!schedules || typeof schedules !== "object" || Array.isArray(schedules)) {
+              fail("invalid-argument", "날짜별 일정 정보를 확인해 주세요.");
+            }
+            if (trip.places.length === 0) {
+              fail("failed-precondition", "장소를 한 개 이상 추가해 주세요.");
+            }
+            const knownIds = new Set(trip.places.map((place) => place.id));
+            const seen = new Set();
+            const assignments = [];
+            for (const [rawDate, rawIds] of Object.entries(schedules)) {
+              const visitDate = validateVisitDate(trip, rawDate);
+              if (!Array.isArray(rawIds)) {
+                fail("invalid-argument", "날짜별 장소 목록은 배열이어야 해요.");
+              }
+              rawIds.forEach((rawId, index) => {
+                const placeId = documentId(rawId, "장소 ID");
+                if (!knownIds.has(placeId)) {
+                  fail("invalid-argument", "여행에 포함되지 않은 장소가 있어요.");
+                }
+                if (seen.has(placeId)) {
+                  fail("invalid-argument", "같은 장소를 두 번 배정할 수 없어요.");
+                }
+                seen.add(placeId);
+                assignments.push({ placeId, visitDate, visitOrder: index + 1 });
+              });
+            }
+            if (seen.size !== trip.places.length) {
+              fail("failed-precondition", "모든 장소에 날짜를 지정해 주세요.");
+            }
+            for (const assignment of assignments) {
+              const place = findPlace(trip, assignment.placeId);
+              place.visitDate = assignment.visitDate;
+              place.visitOrder = assignment.visitOrder;
+            }
             trip.placesConfirmed = true;
             break;
           }

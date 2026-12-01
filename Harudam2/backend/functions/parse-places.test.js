@@ -191,3 +191,60 @@ test("zero, negative and decimal coordinate strings remain valid", async () => {
     assert.equal(r.results[0].place.longitude, Number(lng));
   }
 });
+
+test("mobile /share numeric identity resolves after a naver.me redirect", async () => {
+  const source = "https://naver.me/5X9Dpg4R";
+  const target = "https://m.place.naver.com/share?id=1028859312&tabsPath=%2Fhome&appMode=detail";
+  const seen = [];
+  const r = await run({ url: source }, async (u, options) => {
+    seen.push(u);
+    assert.equal(options.redirect, "manual");
+    return seen.length === 1 ? new Response(null, { status: 307, headers: { location: target } }) :
+      page(html({ ...entity, url: "https://m.place.naver.com/restaurant/1028859312/home" }));
+  });
+  assert.equal(r.successCount, 1);
+  assert.equal(r.results[0].providerPlaceId, "1028859312");
+  assert.equal(r.results[0].place.sourceUrl, source);
+  assert.equal(r.results[0].resolvedUrl, target);
+  assert.deepEqual(seen, [source, target]);
+});
+
+test("mobile share schema identity prefers the matching place and excludes a different place", async () => {
+  const share = "https://m.place.naver.com/share?id=1028859312";
+  const r = await run({ url: share }, async () => page(html({ "@graph": [
+    { ...entity, name: "다른 장소", url: "https://m.place.naver.com/share?id=999" },
+    { ...entity, name: "일반 정보" },
+    { ...entity, name: "일치 장소", url: "https://m.place.naver.com/restaurant/1028859312/home" },
+  ] })));
+  assert.equal(r.results[0].place.name, "일치 장소");
+  const mismatch = await run({ url: share }, async () => page(html({
+    ...entity, url: "https://m.place.naver.com/share?id=999",
+  })));
+  assert.equal(mismatch.results[0].error.code, "METADATA_UNAVAILABLE");
+});
+
+test("mobile /share identity is restricted to the exact host, path and numeric ID", async () => {
+  for (const u of [
+    "https://map.naver.com/share?id=1028859312",
+    "https://place.naver.com/share?id=1028859312",
+    "https://m.map.naver.com/share?id=1028859312",
+    "https://m.place.naver.com/share/list?id=1028859312",
+    "https://m.place.naver.com/share?id=not-a-place",
+    "https://m.place.naver.com/share?id=-1",
+    "https://m.place.naver.com/share?id=1.5",
+    "https://m.place.naver.com/share",
+  ]) {
+    const r = await run({ url: u });
+    assert.equal(r.results[0].error.code, "UNSUPPORTED_PAGE", u);
+  }
+});
+
+test("mobile share provider rate limit remains an explicit error without fabricated places", async () => {
+  const target = "https://m.place.naver.com/share?id=1028859312&tabsPath=%2Fhome&appMode=detail";
+  const r = await run({ url: "https://naver.me/5X9Dpg4R" }, async (u) =>
+    u.startsWith("https://naver.me/") ? new Response(null, { status: 307, headers: { location: target } }) :
+      new Response("limited", { status: 429 }));
+  assert.equal(r.errorCount, 1);
+  assert.equal(r.results[0].error.code, "PROVIDER_RATE_LIMITED");
+  assert.equal(r.results[0].place, undefined);
+});

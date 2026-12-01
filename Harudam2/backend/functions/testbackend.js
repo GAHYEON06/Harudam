@@ -10,13 +10,17 @@ if (!projectId || !projectId.startsWith("demo-")) {
   );
 }
 
+const authPort = process.env.TEST_AUTH_PORT || "9099";
+const functionsPort = process.env.TEST_FUNCTIONS_PORT || "5001";
+const firestorePort = process.env.TEST_FIRESTORE_PORT || "8080";
+
 const functionUrl =
-  `http://127.0.0.1:5001/${projectId}` +
+  `http://127.0.0.1:${functionsPort}/${projectId}` +
   "/asia-northeast3/travelApi";
 
 async function makeUser() {
   const response = await fetch(
-    "http://127.0.0.1:9099/" +
+    `http://127.0.0.1:${authPort}/` +
       "identitytoolkit.googleapis.com/v1/accounts:signUp?key=fake-key",
     {
       method: "POST",
@@ -326,7 +330,7 @@ async function main() {
   version = result.version;
   console.log("통과: 장소 수정, 일정 취소, 장소 삭제, 비소유자 변경 차단");
 
-  const documentUrl = `http://127.0.0.1:8080/v1/projects/${projectId}/databases/(default)/documents/trips/${tripId}`;
+  const documentUrl = `http://127.0.0.1:${firestorePort}/v1/projects/${projectId}/databases/(default)/documents/trips/${tripId}`;
   for (const [token, expected] of [[userA, 200], [userB, 403], [null, 403]]) {
     const response = await fetch(documentUrl, { headers: token ? { Authorization: `Bearer ${token}` } : {} });
     assert.equal(response.status, expected);
@@ -341,7 +345,7 @@ async function main() {
   const identity = JSON.parse(Buffer.from(userA.split(".")[1], "base64url").toString());
   const uid = identity.sub;
   const profilePath = `projects/${projectId}/databases/(default)/documents/users/${uid}`;
-  const commitUrl = `http://127.0.0.1:8080/v1/projects/${projectId}/databases/(default)/documents:commit`;
+  const commitUrl = `http://127.0.0.1:${firestorePort}/v1/projects/${projectId}/databases/(default)/documents:commit`;
   const profile = await fetch(commitUrl, {
     method: "POST", headers: { Authorization: `Bearer ${userA}`, "Content-Type": "application/json" },
     body: JSON.stringify({ writes: [{
@@ -350,7 +354,7 @@ async function main() {
     }] }),
   });
   assert.equal(profile.status, 200, await profile.text());
-  const profileUrl = `http://127.0.0.1:8080/v1/${profilePath}`;
+  const profileUrl = `http://127.0.0.1:${firestorePort}/v1/${profilePath}`;
   assert.equal((await fetch(profileUrl, { headers: { Authorization: `Bearer ${userA}` } })).status, 200);
   assert.equal((await fetch(profileUrl, { headers: { Authorization: `Bearer ${userB}` } })).status, 403);
   console.log("통과: 회원가입 프로필 생성 규칙과 본인만 조회");
@@ -386,6 +390,37 @@ async function main() {
   }
   await call(userA, write("deleteTrip", plan.tripId, 1));
   console.log("통과: FE 확정 버튼의 여행·장소 일괄 저장, 재전송, 잘못된 장소 거부");
+  const schedulePlan = await call(userA, {
+    action: "createTrip", requestId: randomUUID(), title: "일정 전체 저장 시험",
+    startDate: "2026-12-01", endDate: "2026-12-03",
+    places: [{ name: "식당", category: "FOOD" }, { name: "바다", category: "TOUR" }, { name: "숙소", category: "STAY" }],
+  });
+  const beforeSave = await call(userA, { action: "getTrip", tripId: schedulePlan.tripId });
+  const [a, b, c] = beforeSave.places.map((p) => p.id);
+  const saveRequest = write("saveSchedule", schedulePlan.tripId, 1, {
+    schedules: { "2026-12-01": [b, a], "2026-12-03": [c] },
+  });
+  await assert.rejects(() => call(userB, saveRequest), (e) => e.code === "PERMISSION_DENIED");
+  for (const schedules of [
+    { "2026-12-01": [a, b] },
+    { "2026-12-01": [a, b], "2026-12-02": [a, c] },
+    { "2026-12-01": [a, b], "2026-12-04": [c] },
+    { "2026-12-01": [a, b, "unknown"] },
+  ]) {
+    await assert.rejects(() => call(userA, { ...saveRequest, requestId: randomUUID(), schedules }),
+      (e) => ["INVALID_ARGUMENT", "FAILED_PRECONDITION"].includes(e.code));
+    assert.deepEqual(await call(userA, { action: "getTrip", tripId: schedulePlan.tripId }), beforeSave);
+  }
+  const savedSchedule = await call(userA, saveRequest);
+  assert.equal(savedSchedule.version, 2);
+  assert.deepEqual(await call(userA, saveRequest), savedSchedule);
+  await assert.rejects(() => call(userA, { ...saveRequest, requestId: randomUUID() }), (e) => e.code === "ABORTED");
+  const afterSave = await call(userA, { action: "getTrip", tripId: schedulePlan.tripId });
+  assert.deepEqual(afterSave.schedules["2026-12-01"].map((p) => [p.id, p.visitOrder]), [[b, 1], [a, 2]]);
+  assert.equal(afterSave.schedules["2026-12-03"][0].id, c);
+  assert.equal(afterSave.unscheduledPlaces.length, 0);
+  await call(userA, write("deleteTrip", schedulePlan.tripId, 2));
+  console.log("통과: 일정 전체 원자적 저장, 순서, 잘못된 배정 롤백, 권한, 버전, 재전송");
   console.log("모든 테스트 완료");
 }
 

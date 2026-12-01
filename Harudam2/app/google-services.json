@@ -33,6 +33,43 @@
           ]
         }
       }
+    },
+    {
+      "client_info": {
+        "mobilesdk_app_id": "1:937294989675:android:273b736678e2faa060a42e",
+        "android_client_info": {
+          "package_name": "edu.sswu.harudam"
+        }
+      },
+      "oauth_client": [
+        {
+          "client_id": "937294989675-3224fbpaakv2soqccaglnejk2djhl2bc.apps.googleusercontent.com",
+          "client_type": 1,
+          "android_info": {
+            "package_name": "edu.sswu.harudam",
+            "certificate_hash": "4be833995c9c4d23a034606b7ba35a34d96509ca"
+          }
+        },
+        {
+          "client_id": "937294989675-8bv63msbvmr92nae7t04k62au6ev23su.apps.googleusercontent.com",
+          "client_type": 3
+        }
+      ],
+      "api_key": [
+        {
+          "current_key": "AIzaSyCrJceA_5zrX5MznUJziAg6C8V8DeAFVJ8"
+        }
+      ],
+      "services": {
+        "appinvite_service": {
+          "other_platform_oauth_client": [
+            {
+              "client_id": "937294989675-8bv63msbvmr92nae7t04k62au6ev23su.apps.googleusercontent.com",
+              "client_type": 3
+            }
+          ]
+        }
+      }
     }
   ],
   "configuration_version": "1"

@@ -59,3 +59,27 @@ test("Callable provider rate limit returns an item error without sample places",
   assert.equal(result.results[0].error.code, "PROVIDER_RATE_LIMITED");
   assert.equal(result.results[0].place, undefined);
 });
+
+test("Callable Google URL preview requires auth, does not fetch page content and writes nothing", async (t) => {
+  const googleUrl = "https://www.google.com/maps/place/Seoul+Station/@37,127,15z";
+  t.mock.method(globalThis, "fetch", () => assert.fail("direct Google URL must not scrape a page"));
+  t.mock.method(getFirestore(), "collection", () => assert.fail("preview must not access Firestore"));
+  t.mock.method(getFirestore(), "runTransaction", () => assert.fail("preview must not write"));
+  await assert.rejects(() => call({ action: "parsePlaces", url: googleUrl }, null), (e) => e.code === "unauthenticated");
+  const result = await call({ action: "parsePlaces", url: googleUrl });
+  assert.equal(result.successCount, 1);
+  assert.equal(result.results[0].provider, "GOOGLE");
+  assert.equal(result.results[0].place.name, "Seoul Station");
+  assert.equal(result.results[0].place.address, "");
+  assert.equal(result.results[0].place.latitude, null);
+  assert.equal(result.results[0].requiresConfirmation, true);
+});
+
+test("Callable Google address preview returns manual hints without inventing place.name", async (t) => {
+  t.mock.method(globalThis, "fetch", () => assert.fail("Google URL parsing must not scrape"));
+  const result = await call({ action: "parsePlaces", url: "https://www.google.com/maps/place/123+Main+Street/" });
+  assert.equal(result.errorCount, 1);
+  assert.equal(result.results[0].place, undefined);
+  assert.equal(result.results[0].error.code, "PLACE_DETAILS_REQUIRED");
+  assert.equal(result.results[0].error.hints.addressCandidate, "123 Main Street");
+});
