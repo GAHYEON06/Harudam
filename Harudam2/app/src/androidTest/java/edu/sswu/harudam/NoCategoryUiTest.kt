@@ -18,20 +18,14 @@ import edu.sswu.harudam.model.TravelTrip
 import edu.sswu.harudam.ui.screens.ResultScreen
 import edu.sswu.harudam.ui.screens.TripInfoInputScreen
 import edu.sswu.harudam.ui.screens.TripScheduleScreen
-import org.junit.Assume.assumeFalse
-import org.junit.Before
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
 
-/** Category labels are legacy data only; no Google account, SDK initialization or network is needed. */
+/** Category labels stay hidden with the account-free embedded map. */
 @RunWith(AndroidJUnit4::class)
 class NoCategoryUiTest {
     @get:Rule val composeRule = createComposeRule()
-
-    @Before fun useOnlyUnconfiguredMapFallback() {
-        assumeFalse("Run these UI fixtures with no Maps API key", BuildConfig.MAPS_CONFIGURED)
-    }
 
     @Test fun resultCardsHideEveryLegacyCategoryAndUseTheRealMapEntryPoint() {
         composeRule.setContent { MaterialTheme { ResultScreen(trip = fixture()) } }
@@ -40,7 +34,7 @@ class NoCategoryUiTest {
             composeRule.onNodeWithText(it).assertExists()
         }
         composeRule.onNodeWithText("Google Maps 영역").assertDoesNotExist()
-        composeRule.onNodeWithText("앱의 지도 설정이 필요해요").assertExists()
+        composeRule.onNodeWithText("© OpenStreetMap contributors").assertExists()
     }
 
     @Test fun scheduleEditorHidesLegacyCategoryChipsWithoutRemovingPlacesOrAssignments() {
@@ -72,7 +66,7 @@ class NoCategoryUiTest {
         composeRule.onAllNodesWithText("주소: 직접 확인한 주소").assertCountEquals(1)
         composeRule.onNodeWithText("여행 장소 1").assertExists()
         composeRule.onNodeWithText("가져온 장소 미리보기").assertDoesNotExist()
-        composeRule.onNodeWithText("앱의 지도 설정이 필요해요").assertExists()
+        composeRule.onNodeWithText("© OpenStreetMap contributors").assertExists()
     }
 
     private fun assertNoCategories() {

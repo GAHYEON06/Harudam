@@ -1,10 +1,24 @@
 package edu.sswu.harudam.ui.components
 
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.ui.viewinterop.AndroidView
+import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import org.osmdroid.config.Configuration
+import org.osmdroid.tileprovider.tilesource.TileSourceFactory
+import org.osmdroid.util.BoundingBox
+import org.osmdroid.util.GeoPoint
+import org.osmdroid.views.MapView
+import org.osmdroid.views.CustomZoomButtonsController
+import org.osmdroid.views.overlay.Marker
 import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.graphics.Paint
 import android.graphics.Typeface
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -19,45 +33,26 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
-import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import com.google.android.gms.maps.CameraUpdateFactory
-import com.google.android.gms.maps.model.BitmapDescriptor
-import com.google.android.gms.maps.model.BitmapDescriptorFactory
-import com.google.android.gms.maps.model.CameraPosition
-import com.google.android.gms.maps.model.LatLng
-import com.google.android.gms.maps.model.LatLngBounds
-import com.google.maps.android.compose.GoogleMap
-import com.google.maps.android.compose.MapProperties
-import com.google.maps.android.compose.MapUiSettings
-import com.google.maps.android.compose.Marker
-import com.google.maps.android.compose.rememberCameraPositionState
-import com.google.maps.android.compose.rememberMarkerState
-import edu.sswu.harudam.BuildConfig
 import edu.sswu.harudam.model.TravelPlace
 import edu.sswu.harudam.util.MapLocation
 import edu.sswu.harudam.util.MapLocationResolver
-import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
-import kotlinx.coroutines.delay
 
 private val MapIvory = Color(0xFFFBF9F4)
 private val MapBrown = Color(0xFF554239)
@@ -74,35 +69,49 @@ fun TripGoogleMap(
     val context = LocalContext.current
     val externalPlace = places.firstOrNull { it.id == selectedPlaceId } ?: places.firstOrNull()
 
-    // Do not instantiate SDK state, MapView, bitmap factories, or Geocoder without app configuration.
-    if (!BuildConfig.MAPS_CONFIGURED) {
-        Surface(modifier = modifier, color = MapIvory, shape = RoundedCornerShape(10.dp)) {
-            Column(
-                modifier = Modifier.fillMaxSize().padding(10.dp)
-                    .semantics { contentDescription = "지도 설정 안내" },
-                horizontalAlignment = Alignment.CenterHorizontally,
-                verticalArrangement = Arrangement.Center
-            ) {
-                Text("앱의 지도 설정이 필요해요", color = MapBrown, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
-                Text("Google 지도에서 장소를 확인할 수 있어요.", color = MapBrown, fontSize = 11.sp)
-                externalPlace?.let { place ->
-                    ExternalMapButtons(place = place, location = MapLocationResolver.directLocation(place))
-                }
-            }
-        }
-        return
-    }
-
     var locations by remember { mutableStateOf<Map<String, MapLocation>>(emptyMap()) }
     var resolving by remember { mutableStateOf(false) }
     var tappedId by remember(places.map { it.id }) { mutableStateOf<String?>(null) }
-    var mapLoaded by remember { mutableStateOf(false) }
-    var loadTimedOut by remember { mutableStateOf(false) }
     val density = LocalDensity.current.density
     val selected = selectedPlaceId ?: tappedId
-    val camera = rememberCameraPositionState {
-        // The world overview is not a place pin and never claims an unknown place is in Seoul.
-        position = CameraPosition.fromLatLngZoom(LatLng(0.0, 0.0), 1f)
+    val currentSelection by rememberUpdatedState(onPlaceSelected)
+    val map = remember(context) {
+        Configuration.getInstance().apply {
+            userAgentValue = "edu.sswu.harudam/1.0 (+https://github.com/GAHYEON06/Harudam)"
+            osmdroidBasePath = java.io.File(context.cacheDir, "maps")
+            osmdroidTileCache = java.io.File(context.cacheDir, "maps/tiles")
+            expirationExtendedDuration = 7L * 24 * 60 * 60 * 1000
+        }
+        MapView(context).apply {
+            setTileSource(TileSourceFactory.MAPNIK)
+            setMultiTouchControls(true)
+            zoomController.setVisibility(CustomZoomButtonsController.Visibility.NEVER)
+            controller.setZoom(2.0)
+            controller.setCenter(GeoPoint(0.0, 0.0))
+            setOnTouchListener { view, event ->
+                view.parent?.requestDisallowInterceptTouchEvent(
+                    event.actionMasked != android.view.MotionEvent.ACTION_UP &&
+                        event.actionMasked != android.view.MotionEvent.ACTION_CANCEL)
+                false
+            }
+        }
+    }
+    val lifecycle = LocalLifecycleOwner.current.lifecycle
+    DisposableEffect(map, lifecycle) {
+        val observer = LifecycleEventObserver { _, event ->
+            when (event) {
+                Lifecycle.Event.ON_RESUME -> map.onResume()
+                Lifecycle.Event.ON_PAUSE -> map.onPause()
+                else -> Unit
+            }
+        }
+        lifecycle.addObserver(observer)
+        if (lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED)) map.onResume()
+        onDispose {
+            lifecycle.removeObserver(observer)
+            map.onPause()
+            map.onDetach()
+        }
     }
 
     LaunchedEffect(places) {
@@ -118,77 +127,64 @@ fun TripGoogleMap(
             resolving = false
         }
     }
-    LaunchedEffect(mapLoaded) {
-        if (!mapLoaded) {
-            delay(12_000)
-            loadTimedOut = true
-        } else loadTimedOut = false
-    }
-
     val markers = places.mapIndexedNotNull { index, place ->
         locations[place.id]?.let { MapMarker(place, index + 1, it) }
     }
-    LaunchedEffect(mapLoaded, markers, selected) {
-        if (!mapLoaded || markers.isEmpty()) return@LaunchedEffect
-        try {
-            val target = markers.firstOrNull { it.place.id == selected }
-            val update = when {
-                target != null -> CameraUpdateFactory.newLatLngZoom(
-                    LatLng(target.location.latitude, target.location.longitude), 15f
-                )
-                markers.size == 1 -> CameraUpdateFactory.newLatLngZoom(
-                    LatLng(markers[0].location.latitude, markers[0].location.longitude), 14f
-                )
-                else -> {
-                    val bounds = LatLngBounds.builder()
-                    markers.forEach { bounds.include(LatLng(it.location.latitude, it.location.longitude)) }
-                    CameraUpdateFactory.newLatLngBounds(bounds.build(), 56)
+    DisposableEffect(map, markers, selected) {
+        map.overlays.clear()
+        markers.forEach { item ->
+            map.overlays.add(Marker(map).apply {
+                position = GeoPoint(item.location.latitude, item.location.longitude)
+                title = "${item.number}. ${item.place.name}"
+                setAnchor(Marker.ANCHOR_CENTER, Marker.ANCHOR_CENTER)
+                icon = android.graphics.drawable.BitmapDrawable(context.resources,
+                    numberedMarker(item.number, item.place.id == selected, density))
+                setOnMarkerClickListener { _, _ ->
+                    tappedId = item.place.id
+                    currentSelection(item.place.id)
+                    true
                 }
-            }
-            camera.animate(update)
-        } catch (cancelled: CancellationException) {
-            throw cancelled
-        } catch (_: IllegalStateException) {
-            // A relayout can temporarily make bounds unavailable; the external map remains usable.
+            })
         }
+        val target = markers.firstOrNull { it.place.id == selected }
+        // Post after layout so bounds use the actual map dimensions.
+        val updateCamera = Runnable {
+            if (target != null || markers.size == 1) {
+                val point = target ?: markers.first()
+                map.controller.setZoom(15.0)
+                map.controller.setCenter(GeoPoint(point.location.latitude, point.location.longitude))
+            } else if (markers.isNotEmpty()) {
+                map.zoomToBoundingBox(BoundingBox.fromGeoPoints(markers.map {
+                    GeoPoint(it.location.latitude, it.location.longitude)
+                }), false, (48 * density).toInt(), 16.0, null)
+            } else {
+                map.controller.setZoom(2.0)
+                map.controller.setCenter(GeoPoint(0.0, 0.0))
+            }
+        }
+        map.post(updateCamera)
+        map.invalidate()
+        onDispose { map.removeCallbacks(updateCamera) }
     }
 
     Box(modifier = modifier.clip(RoundedCornerShape(10.dp)).background(MapIvory)
         .semantics { contentDescription = "여행 장소 지도" }) {
-        GoogleMap(
-            modifier = Modifier.fillMaxSize(),
-            cameraPositionState = camera,
-            contentPadding = PaddingValues(bottom = 60.dp),
-            properties = MapProperties(isMyLocationEnabled = false),
-            uiSettings = MapUiSettings(zoomControlsEnabled = false, mapToolbarEnabled = false),
-            onMapLoaded = { mapLoaded = true }
-        ) {
-            markers.forEach { marker ->
-                key(marker.place.id) {
-                    val position = LatLng(marker.location.latitude, marker.location.longitude)
-                    @Suppress("DEPRECATION")
-                    val state = rememberMarkerState(key = marker.place.id, position = position)
-                    SideEffect { state.position = position }
-                    val icon = remember(marker.number, marker.place.id == selected, density) {
-                        numberedMarker(marker.number, marker.place.id == selected, density)
-                    }
-                    Marker(
-                        state = state,
-                        title = "${marker.number}. ${marker.place.name}",
-                        snippet = marker.place.address.takeIf { it.isNotBlank() },
-                        icon = icon,
-                        anchor = Offset(0.5f, 0.5f),
-                        onClick = {
-                            tappedId = marker.place.id
-                            onPlaceSelected(marker.place.id)
-                            false
+        Column(Modifier.fillMaxSize()) {
+            AndroidView(factory = { map }, modifier = Modifier.fillMaxWidth().weight(1f))
+            Surface(color = MapIvory) {
+                Text("© OpenStreetMap contributors", color = MapBrown, fontSize = 10.sp,
+                    modifier = Modifier.fillMaxWidth().clickable {
+                        runCatching {
+                            context.startActivity(android.content.Intent(android.content.Intent.ACTION_VIEW,
+                                android.net.Uri.parse("https://www.openstreetmap.org/copyright")))
                         }
-                    )
-                }
+                    }.padding(horizontal = 8.dp, vertical = 4.dp))
+            }
+            (places.firstOrNull { it.id == selected } ?: externalPlace)?.let { place ->
+                ExternalMapButtons(place, locations[place.id])
             }
         }
         val message = when {
-            loadTimedOut -> "지도를 불러오지 못했어요. Google 지도에서 확인해 주세요."
             places.isEmpty() -> "장소를 추가하면 지도에 표시돼요."
             resolving && markers.size < places.size -> "주소로 위치를 확인하고 있어요."
             markers.size < places.size -> "위치 미확인 ${places.size - markers.size}개 · 원본 지도에서 확인해 주세요."
@@ -202,13 +198,7 @@ fun TripGoogleMap(
                     color = MapBrown, fontSize = 10.sp)
             }
         }
-        val activePlace = places.firstOrNull { it.id == selected } ?: externalPlace
-        activePlace?.let { place ->
-            Surface(modifier = Modifier.align(Alignment.BottomEnd).padding(4.dp),
-                color = MapIvory.copy(alpha = 0.95f), shape = RoundedCornerShape(8.dp)) {
-                ExternalMapButtons(place, locations[place.id])
-            }
-        }
+
     }
 }
 
@@ -227,7 +217,7 @@ private fun ExternalMapButtons(place: TravelPlace, location: MapLocation?) {
     }
 }
 
-private fun numberedMarker(number: Int, selected: Boolean, density: Float): BitmapDescriptor {
+private fun numberedMarker(number: Int, selected: Boolean, density: Float): Bitmap {
     val size = (36 * density).toInt().coerceAtLeast(36)
     val bitmap = Bitmap.createBitmap(size, size, Bitmap.Config.ARGB_8888)
     val canvas = Canvas(bitmap)
@@ -242,5 +232,5 @@ private fun numberedMarker(number: Int, selected: Boolean, density: Float): Bitm
     paint.textAlign = Paint.Align.CENTER
     paint.textSize = 14 * density
     canvas.drawText(number.toString(), center, center - (paint.ascent() + paint.descent()) / 2f, paint)
-    return BitmapDescriptorFactory.fromBitmap(bitmap)
+    return bitmap
 }
