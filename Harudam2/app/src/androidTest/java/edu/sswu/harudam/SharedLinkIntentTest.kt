@@ -5,6 +5,7 @@ import android.content.pm.PackageManager
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import edu.sswu.harudam.util.SharedLinkIntent
+import edu.sswu.harudam.util.LinkLimits
 import org.junit.Assert.*
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -25,7 +26,7 @@ class SharedLinkIntentTest {
         assertNull(SharedLinkIntent.extract(Intent(Intent.ACTION_VIEW).setType("text/plain").putExtra(Intent.EXTRA_TEXT,"https://example.com/")))
         assertNull(SharedLinkIntent.extract(Intent(Intent.ACTION_SEND).setType("image/png").putExtra(Intent.EXTRA_TEXT,"https://example.com/")))
         assertNull(SharedLinkIntent.extract(Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_TEXT,"javascript:alert(1)")))
-        assertNull(SharedLinkIntent.extract(Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_TEXT,"x".repeat(16_385)+"https://example.com/")))
+        assertNull(SharedLinkIntent.extract(Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_TEXT,"x".repeat(LinkLimits.MAX_SHARED_TEXT_LENGTH + 1)+"https://example.com/")))
     }
     @Test fun appIsAvailableAsAnAndroidTextShareTarget() {
         val context = InstrumentationRegistry.getInstrumentation().targetContext

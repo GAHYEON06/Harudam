@@ -14,7 +14,7 @@ object PlaceLinkInput {
     private val googleHosts = setOf("google.com", "www.google.com", "maps.google.com")
 
     fun extract(text: String): String? {
-        if (text.length > 16_384) return null
+        if (text.length > LinkLimits.MAX_SHARED_TEXT_LENGTH) return null
         val decoded = text.replace("&amp;", "&", ignoreCase = true)
         normalize(decoded.trim())?.let { return it }
         for (match in webUrl.findAll(decoded)) {
@@ -30,7 +30,7 @@ object PlaceLinkInput {
     }
 
     fun normalize(raw: String): String? {
-        if (raw.length > 2_000 || raw.any { it.isWhitespace() || it.code < 32 } || '\\' in raw) return null
+        if (raw.length > LinkLimits.MAX_SOURCE_URL_LENGTH || raw.any { it.isWhitespace() || it.code < 32 } || '\\' in raw) return null
         val uri = runCatching { URI(raw) }.getOrNull() ?: return null
         val scheme = uri.scheme?.lowercase(Locale.ROOT)
         val host = uri.host?.lowercase(Locale.ROOT) ?: return null
@@ -47,8 +47,8 @@ object PlaceLinkInput {
         }
         if (!supported) return null
         val normalized = "https://$host$path" + (uri.rawQuery?.let { "?$it" } ?: "")
-        // Match the server's 500 character limit before sending the request.
-        return normalized.takeIf { it.length <= 500 }
+        // Keep the user's original link; provider redirects have a separate bound.
+        return normalized.takeIf { it.length <= LinkLimits.MAX_SOURCE_URL_LENGTH }
     }
 
     private fun isNaverPlacePath(host: String, path: String, query: String?): Boolean {

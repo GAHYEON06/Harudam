@@ -40,6 +40,7 @@ import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.ui.text.input.KeyboardType
 import edu.sswu.harudam.util.PlaceLinkInput
@@ -153,6 +154,7 @@ fun TripInfoInputScreen(
     var manualSourceUrl by rememberSaveable { mutableStateOf("") }
     var reviewPlaceJson by rememberSaveable { mutableStateOf<String?>(null) }
     var editingPlaceId by rememberSaveable { mutableStateOf<String?>(null) }
+    var importWarning by rememberSaveable { mutableStateOf<String?>(null) }
     var tripName by rememberSaveable { mutableStateOf("") }
     var startDateMillis by rememberSaveable { mutableStateOf<Long?>(null) }
     var endDateMillis by rememberSaveable { mutableStateOf<Long?>(null) }
@@ -195,9 +197,11 @@ fun TripInfoInputScreen(
                 manualSourceUrl = result.url
                 reviewPlaceJson = candidate?.savedJson()?.toString()
                 editingPlaceId = null
-                // 실패는 메시지로 알리고 직접 입력은 사용자가 선택합니다.
-                showManualEntry = false
+                importWarning = result.error.takeIf { candidate != null }
+                // 후보가 있더라도 자동 저장하지 않고, 원문 링크 보존을 사용자가 확인합니다.
+                showManualEntry = candidate != null
             } else {
+                importWarning = null
                 val candidate = result.places.firstOrNull()
                 val duplicate = candidate != null && candidate.sourceUrl.isNotBlank() &&
                     importedPlaces.any { it.sourceUrl == candidate.sourceUrl }
@@ -292,6 +296,7 @@ fun TripInfoInputScreen(
                     },
                     onManualEntryClick = {
                         if (editable) {
+                            importWarning = null
                             val link = WebLinkInput.extract(placeListUrl).orEmpty()
                             val candidate = if (manualSourceUrl == link) {
                                 reviewPlaceJson?.let { JSONObject(it).savedPlace() }
@@ -344,6 +349,7 @@ fun TripInfoInputScreen(
                             onDeleteClick = { if (editable) deletePlaceTargetIndex = index },
                             onEditClick = {
                                 if (editable) {
+                                    importWarning = null
                                     reviewPlaceJson = place.savedJson().toString()
                                     editingPlaceId = place.id
                                     manualName = place.name
@@ -418,20 +424,34 @@ fun TripInfoInputScreen(
                     showManualEntry = false
                     reviewPlaceJson = null
                     editingPlaceId = null
+                    importWarning = null
                 },
                 title = { Text(
-                    if (reviewingWebsite) "사이트 정보 확인"
+                    if (importWarning != null) "링크 정보 확인"
+                    else if (reviewingWebsite) "사이트 정보 확인"
                     else if (reviewPlaceJson != null) "장소 정보 확인" else "장소 직접 입력"
                 ) },
                 text = {
-                    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Column(
+                        modifier = Modifier.heightIn(max = 420.dp)
+                            .verticalScroll(rememberScrollState()),
+                        verticalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        if (importWarning != null) {
+                            Text("자동 정보를 가져오지 못했어요. 링크 원문을 확인하고 이름을 수정한 뒤 링크로 추가할 수 있어요.")
+                            Text("가져오기 오류: $importWarning", color = Color(0xFFB3261E), fontSize = 12.sp)
+                        }
                         Text(
-                            if (reviewingWebsite) "일반 웹 링크예요. 사이트 제목과 실제 URL을 확인해 주세요. 지도 장소의 주소·좌표로 처리하지 않아요."
+                            if (importWarning != null) "이름은 확인된 상호명이 아닌 링크 표시용 이름이에요. 주소를 확인하지 못했다면 빈칸으로 두세요."
+                            else if (reviewingWebsite) "일반 웹 링크예요. 사이트 제목과 실제 URL을 확인해 주세요. 지도 장소의 주소·좌표로 처리하지 않아요."
                             else "상호명과 주소는 서로 다른 정보예요. 지도 원문을 확인하고 수정한 뒤 추가해 주세요. 주소를 모르면 빈칸으로 둘 수 있어요."
                         )
-                        if (reviewingWebsite) {
+                        if (reviewingWebsite || importWarning != null) {
                             Text("도메인: ${linkDomain(manualSourceUrl)}", fontSize = 12.sp)
-                            Text("URL: $manualSourceUrl", fontSize = 11.sp)
+                            Text(
+                                "URL: $manualSourceUrl", fontSize = 11.sp,
+                                maxLines = 3, overflow = TextOverflow.Ellipsis
+                            )
                         }
                         if (manualSourceUrl.isNotBlank()) {
                             val context = LocalContext.current
@@ -442,7 +462,7 @@ fun TripInfoInputScreen(
                         OutlinedTextField(
                             value = manualName,
                             onValueChange = { manualName = it.take(100) },
-                            label = { Text(if (reviewingWebsite) "사이트 제목" else "상호명") },
+                            label = { Text(if (importWarning != null) "링크 이름" else if (reviewingWebsite) "사이트 제목" else "상호명") },
                             singleLine = true
                         )
                         if (!reviewingWebsite) {
@@ -471,24 +491,27 @@ fun TripInfoInputScreen(
                                 address = if (reviewingWebsite) "" else manualAddress.trim(),
                                 category = if (reviewingWebsite) "OTHER" else original?.category ?: "OTHER",
                                 latitude = if (reviewingWebsite) null else original?.latitude,
-                                longitude = if (reviewingWebsite) null else original?.longitude
+                                longitude = if (reviewingWebsite) null else original?.longitude,
+                                sourceUrl = manualSourceUrl
                             )
                             val existingIndex = importedPlaces.indexOfFirst { it.id == editingPlaceId }
                             if (existingIndex >= 0) importedPlaces[existingIndex] = confirmed
                             else importedPlaces.add(confirmed)
                             reviewPlaceJson = null
                             editingPlaceId = null
+                            importWarning = null
                             showManualEntry = false
                             isPlaceUrlError = false
                             placeUrlMessage = "확인한 장소 정보를 반영했어요."
                         }
-                    ) { Text("추가") }
+                    ) { Text(if (importWarning != null) "링크로 추가" else "추가") }
                 },
                 dismissButton = {
                     TextButton(onClick = {
                         showManualEntry = false
                         reviewPlaceJson = null
                         editingPlaceId = null
+                        importWarning = null
                     }) { Text("취소") }
                 }
             )

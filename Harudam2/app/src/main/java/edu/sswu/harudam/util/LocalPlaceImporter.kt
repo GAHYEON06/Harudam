@@ -77,16 +77,20 @@ object LocalPlaceImporter {
         } catch (cancelled: CancellationException) {
             throw cancelled
         } catch (exception: PlaceImportException) {
-            throw exception
+            throw withOriginalLinkFallback(source, exception)
         } catch (_: SocketTimeoutException) {
-            fail("지도 응답 시간이 초과됐어요. 다시 시도하거나 직접 입력해 주세요.")
+            throw withOriginalLinkFallback(source, previewUnavailable(
+                "지도 응답 시간이 초과됐어요. 원본 링크를 추가하거나 직접 입력할 수 있어요."
+            ))
         } catch (_: IOException) {
-            fail("지도 페이지를 불러오지 못했어요. 인터넷 연결을 확인하거나 직접 입력해 주세요.")
+            throw withOriginalLinkFallback(source, previewUnavailable(
+                "지도 정보를 미리 볼 수 없어요. 원본 링크를 추가하거나 직접 입력할 수 있어요."
+            ))
         }
     }
 
     private fun safeUri(raw: String, base: URI? = null): URI {
-        if (raw.length > 2_000 || raw.any { it.code < 32 } || '\\' in raw) {
+        if (raw.length > LinkLimits.MAX_REDIRECT_URL_LENGTH || raw.any { it.code < 32 } || '\\' in raw) {
             fail("올바른 장소 링크를 입력해 주세요.")
         }
         val parsed = runCatching { base?.resolve(raw) ?: URI(raw) }.getOrNull()
@@ -99,8 +103,11 @@ object LocalPlaceImporter {
         ) fail("지원하는 네이버 또는 Google 지도 호스트만 사용할 수 있어요.")
         val path = parsed.rawPath.orEmpty().ifEmpty { "/" }
         val normalized = "https://$host$path" + (parsed.rawQuery?.let { "?$it" } ?: "")
-        if (normalized.length > 500) fail("장소 링크는 최대 500자예요.")
-        return URI(normalized)
+        val result = URI(normalized)
+        if (result.toASCIIString().length > LinkLimits.MAX_REDIRECT_URL_LENGTH) {
+            fail("지도 이동 주소가 너무 길어요.")
+        }
+        return result
     }
 
     private fun googleKind(uri: URI): String? {
@@ -150,18 +157,18 @@ object LocalPlaceImporter {
                 when {
                     status in redirects -> {
                         val location = connection.getHeaderField("Location")
-                        if (location.isNullOrBlank() || hop == 4) fail("공유 링크 이동을 확인하지 못했어요.")
+                        if (location.isNullOrBlank() || hop == 4) throw previewUnavailable("공유 링크 이동을 확인하지 못했어요.")
                         uri = safeUri(location, uri)
                         if (googleKind(uri) == null) fail("Google 지도 밖으로 이동하는 링크는 지원하지 않아요.")
                     }
-                    status == 429 -> fail("Google 지도에서 접근을 제한했어요. 직접 입력해 주세요.")
-                    status !in 200..299 -> fail("Google 지도 공유 링크를 확인하지 못했어요. 직접 입력해 주세요.")
-                    else -> fail("짧은 링크의 이동 주소를 확인하지 못했어요. 긴 장소 링크를 복사하거나 직접 입력해 주세요.")
+                    status == 429 -> throw previewFailureForHttpStatus(status, isGoogle = true)
+                    status !in 200..299 -> throw previewFailureForHttpStatus(status, isGoogle = true)
+                    else -> throw previewUnavailable("짧은 링크의 미리보기를 가져오지 못했어요. 원본 링크를 추가하거나 직접 입력할 수 있어요.")
                 }
                 // Google page bodies and scripts are deliberately not read.
             } finally { connection.disconnect() }
         }
-        fail("공유 링크 이동 횟수를 초과했어요.")
+        throw previewUnavailable("공유 링크 이동 횟수를 초과했어요.")
     }
 
     private data class Page(val url: URI, val html: String)
@@ -177,17 +184,17 @@ object LocalPlaceImporter {
                 remainingMillis(deadline)
                 if (status in redirects) {
                     val location = connection.getHeaderField("Location")
-                    if (location.isNullOrBlank() || hop == 4) fail("공유 링크 이동을 확인하지 못했어요.")
+                    if (location.isNullOrBlank() || hop == 4) throw previewUnavailable("공유 링크 이동을 확인하지 못했어요.")
                     uri = safeUri(location, uri)
                     if (uri.host !in naverHosts) fail("네이버 지도 밖으로 이동하는 링크는 지원하지 않아요.")
                 } else {
-                    if (status == 429) fail("네이버에서 접근을 제한했어요. 잠시 후 다시 시도하거나 직접 입력해 주세요.")
-                    if (status !in 200..299) fail("지도 페이지를 불러오지 못했어요. 직접 입력해 주세요.")
+                    if (status == 429) throw previewFailureForHttpStatus(status)
+                    if (status !in 200..299) throw previewFailureForHttpStatus(status)
                     val type = connection.contentType.orEmpty()
                     if (!Regex("^(text/html|application/xhtml\\+xml)\\b", RegexOption.IGNORE_CASE).containsMatchIn(type)) {
-                        fail("HTML 지도 페이지가 아니에요. 직접 입력해 주세요.")
+                        throw previewUnavailable("HTML 지도 페이지가 아니에요. 원본 링크를 추가하거나 직접 입력할 수 있어요.")
                     }
-                    if (connection.contentLengthLong > MAX_BYTES) fail("지도 페이지가 너무 커요. 직접 입력해 주세요.")
+                    if (connection.contentLengthLong > MAX_BYTES) throw previewUnavailable("지도 페이지가 너무 커서 미리 볼 수 없어요.")
                     val output = ByteArrayOutputStream()
                     connection.inputStream.use { input ->
                         val buffer = ByteArray(8_192)
@@ -196,7 +203,7 @@ object LocalPlaceImporter {
                             val count = input.read(buffer)
                             currentCoroutineContext().ensureActive()
                             if (count < 0) break
-                            if (output.size() + count > MAX_BYTES) fail("지도 페이지가 너무 커요. 직접 입력해 주세요.")
+                            if (output.size() + count > MAX_BYTES) throw previewUnavailable("지도 페이지가 너무 커서 미리 볼 수 없어요.")
                             output.write(buffer, 0, count)
                         }
                     }
@@ -208,12 +215,13 @@ object LocalPlaceImporter {
                 }
             } finally { connection.disconnect() }
         }
-        fail("공유 링크 이동 횟수를 초과했어요.")
+        throw previewUnavailable("공유 링크 이동 횟수를 초과했어요.")
     }
 
     /** Only api=1 search pins are coordinates; @camera, ll, center, and embedded data are ignored. */
     internal fun extractGooglePlace(rawUrl: String, sourceUrl: String = rawUrl): PlaceDraft {
         val uri = safeUri(rawUrl)
+        val originalSource = checkedSource(sourceUrl)
         if (googleKind(uri) != "maps") fail("Google 지도의 긴 개별 장소 링크가 필요해요.")
         val query = parameters(uri)
         val pathLabel = Regex("^/maps/place/([^/]+)(?:/|$)")
@@ -232,7 +240,7 @@ object LocalPlaceImporter {
         val name = if (!addressLike) label.take(100) else ""
         val candidate = PlaceDraft(
             id = UUID.randomUUID().toString(), name = name, address = address,
-            category = "OTHER", sourceUrl = sourceUrl,
+            category = "OTHER", sourceUrl = originalSource,
             latitude = pin?.first, longitude = pin?.second
         )
         if (name.isBlank()) {
@@ -261,7 +269,9 @@ object LocalPlaceImporter {
     }
 
     private fun decode(raw: String): String = try {
-        URLDecoder.decode(raw, "UTF-8")
+        URLDecoder.decode(raw, "UTF-8").also {
+            if ('\uFFFD' in it) fail("장소 링크의 문자 인코딩을 확인해 주세요.")
+        }
     } catch (_: IllegalArgumentException) {
         fail("장소 링크의 문자를 확인해 주세요.")
     }
@@ -284,6 +294,7 @@ object LocalPlaceImporter {
 
     internal fun extractNaverPlace(html: String, resolvedUrl: String, sourceUrl: String = resolvedUrl): PlaceDraft {
         val uri = safeUri(resolvedUrl)
+        val originalSource = checkedSource(sourceUrl)
         val placeId = naverPlaceId(uri)
             ?: fail("네이버 개별 장소 링크를 사용해 주세요. 저장 목록·검색 결과 가져오기는 지원하지 않아요.")
         var entity: JSONObject? = null
@@ -318,7 +329,7 @@ object LocalPlaceImporter {
         val name = clean(entity?.opt("name"), 100).ifBlank { clean(ogTitle, 100) }
             .replace(Regex("""\s*[:|\-]\s*네이버\s*(지도|플레이스)\s*$"""), "")
         if (name.isBlank() || Regex("""^(네이버\s*(지도|플레이스)|NAVER\s*Map|로그인|접근\s*제한|서비스\s*이용.*)$""", RegexOption.IGNORE_CASE).matches(name)) {
-            fail(METADATA_MISSING)
+            throw previewUnavailable(METADATA_MISSING)
         }
         val addressValue = entity?.opt("address")
         val address = when (addressValue) {
@@ -335,7 +346,7 @@ object LocalPlaceImporter {
             .firstOrNull { it != "OTHER" } ?: "OTHER"
         return PlaceDraft(
             id = UUID.randomUUID().toString(), name = name, address = address,
-            category = category, sourceUrl = sourceUrl,
+            category = category, sourceUrl = originalSource,
             latitude = if (completeCoordinates) latitude else null,
             longitude = if (completeCoordinates) longitude else null
         )
@@ -355,7 +366,7 @@ object LocalPlaceImporter {
     }
 
     private fun clean(raw: Any?, maximum: Int): String {
-        if (raw !is String) return ""
+        if (raw !is String || '\uFFFD' in raw) return ""
         return raw.replace(Regex("&#(x[0-9a-f]+|[0-9]+);", RegexOption.IGNORE_CASE)) { match ->
             val token = match.groupValues[1]
             val code = if (token.startsWith("x", true)) token.drop(1).toIntOrNull(16) else token.toIntOrNull()
@@ -363,6 +374,42 @@ object LocalPlaceImporter {
         }.replace("&quot;", "\"").replace("&#39;", "'").replace("&apos;", "'")
             .replace("&lt;", "<").replace("&gt;", ">").replace("&amp;", "&")
             .replace(Regex("<[^>]*>"), "").replace(Regex("\\s+"), " ").trim().take(maximum)
+    }
+
+    private fun checkedSource(sourceUrl: String): String = PlaceLinkInput.normalize(sourceUrl)
+        ?: fail("지원하는 지도 원본 링크를 입력해 주세요.")
+
+    /** Distinguishes a provider preview limitation from an invalid/unsafe destination. */
+    private class PreviewUnavailable : Exception()
+
+    private fun previewUnavailable(message: String): PlaceImportException =
+        PlaceImportException(message, null).apply { initCause(PreviewUnavailable()) }
+
+    internal fun previewFailureForHttpStatus(status: Int, isGoogle: Boolean = false): PlaceImportException {
+        val provider = if (isGoogle) "Google 지도" else "네이버"
+        return previewUnavailable(if (status == 429) {
+            "$provider 측에서 미리보기 접근을 제한했어요. 원본 링크를 추가하거나 직접 입력할 수 있어요."
+        } else {
+            "$provider 지도 정보를 미리 볼 수 없어요. 원본 링크를 추가하거나 직접 입력할 수 있어요."
+        })
+    }
+
+    internal fun withOriginalLinkFallback(
+        sourceUrl: String,
+        exception: PlaceImportException
+    ): PlaceImportException {
+        // Never turn a malformed URL or a rejected redirect into an addable candidate.
+        if (exception.candidate != null || exception.cause !is PreviewUnavailable) return exception
+        val source = PlaceLinkInput.normalize(sourceUrl) ?: return exception
+        val uri = runCatching { safeUri(source) }.getOrNull() ?: return exception
+        val name = if (googleKind(uri) != null) "Google 지도 링크" else "네이버 지도 링크"
+        val candidate = PlaceDraft(
+            id = UUID.randomUUID().toString(), name = name,
+            category = "OTHER", address = "", latitude = null, longitude = null,
+            sourceUrl = source
+        )
+        return PlaceImportException(exception.message ?: "지도 미리보기를 가져오지 못했어요.", candidate)
+            .apply { initCause(exception) }
     }
 
     private fun fail(message: String): Nothing = throw PlaceImportException(message, null)

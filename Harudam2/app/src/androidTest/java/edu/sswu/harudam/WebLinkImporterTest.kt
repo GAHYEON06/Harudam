@@ -3,6 +3,7 @@ package edu.sswu.harudam
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import edu.sswu.harudam.util.WebLinkImporter
 import edu.sswu.harudam.util.WebLinkInput
+import edu.sswu.harudam.util.LinkLimits
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
@@ -33,7 +34,7 @@ class WebLinkImporterTest {
             "http://192.168.1.1/", "http://169.254.169.254/",
             "http://100.64.0.1/", "http://[::1]/", "http://[fd00::1]/",
             "http://[::ffff:127.0.0.1]/", "http://router.local/",
-            "https://example.com:8443/", "https://example.com/" + "a".repeat(500)
+            "https://example.com:8443/", "https://example.com/" + "a".repeat(LinkLimits.MAX_SOURCE_URL_LENGTH)
         ).forEach { assertNull("Must reject $it", WebLinkInput.normalize(it)) }
     }
 

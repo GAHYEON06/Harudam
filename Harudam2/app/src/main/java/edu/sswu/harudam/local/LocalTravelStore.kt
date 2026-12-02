@@ -1,6 +1,7 @@
 package edu.sswu.harudam.local
 
 import android.content.Context
+import edu.sswu.harudam.util.LinkLimits
 import androidx.room.InvalidationTracker
 import androidx.room.Room
 import edu.sswu.harudam.model.PlaceDraft
@@ -264,7 +265,7 @@ class LocalTravelStore(private val database: TravelDatabase) : AutoCloseable {
             (lng != null && (!lng.isFinite() || lng !in -180.0..180.0))) {
             fail("INVALID_ARGUMENT", "장소 좌표를 확인해 주세요.")
         }
-        val source = checkedText(draft.sourceUrl, "장소 링크", 500, optional = true)
+        val source = checkedText(draft.sourceUrl, "장소 링크", LinkLimits.MAX_SOURCE_URL_LENGTH, optional = true)
         if (source.isNotEmpty()) {
             val parsed = try { URI(source) } catch (_: Exception) { null }
             if (parsed == null || parsed.scheme?.lowercase(Locale.ROOT) !in setOf("http", "https") ||

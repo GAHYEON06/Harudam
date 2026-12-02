@@ -54,6 +54,6 @@ class PlaceLinkInputTest {
     @Test fun neverAcceptsRelativeLinksOrOversizedInput() {
         assertNull(PlaceLinkInput.extract("naver.me/5X9Dpg4R"))
         assertNull(PlaceLinkInput.extract("/maps/place/Test"))
-        assertNull(PlaceLinkInput.extract("x".repeat(16_385)))
+        assertNull(PlaceLinkInput.extract("x".repeat(LinkLimits.MAX_SHARED_TEXT_LENGTH + 1)))
     }
 }

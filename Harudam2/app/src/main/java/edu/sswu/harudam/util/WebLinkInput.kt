@@ -14,7 +14,7 @@ object WebLinkInput {
     )
 
     fun extract(text: String): String? {
-        if (text.length > 16_384) return null
+        if (text.length > LinkLimits.MAX_SHARED_TEXT_LENGTH) return null
         val decoded = text.replace("&amp;", "&", ignoreCase = true)
         normalize(decoded.trim())?.let { return it }
         for (match in webUrl.findAll(decoded)) {
@@ -29,7 +29,7 @@ object WebLinkInput {
     }
 
     fun normalize(raw: String): String? {
-        if (raw.length > 2_000 || raw.any { it.isWhitespace() || it.code < 32 } || '\\' in raw) return null
+        if (raw.length > LinkLimits.MAX_SOURCE_URL_LENGTH || raw.any { it.isWhitespace() || it.code < 32 } || '\\' in raw) return null
         // HttpUrl accepts encoded credentials; reject even empty user-info before canonicalization.
         val authority = Regex("^[A-Za-z][A-Za-z0-9+.-]*://([^/?#]*)").find(raw)
             ?.groupValues?.get(1) ?: return null
@@ -37,7 +37,7 @@ object WebLinkInput {
         val url = raw.toHttpUrlOrNull() ?: return null
         if (url.username.isNotEmpty() || url.password.isNotEmpty() || !isPublicHost(url.host)) return null
         if (url.port != if (url.scheme == "https") 443 else 80) return null
-        return url.toString().takeIf { it.length <= 500 }
+        return url.toString().takeIf { it.length <= LinkLimits.MAX_SOURCE_URL_LENGTH }
     }
 
     fun isMapLink(raw: String): Boolean = PlaceLinkInput.normalize(raw) != null
