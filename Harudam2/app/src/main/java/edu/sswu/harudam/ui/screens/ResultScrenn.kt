@@ -2,7 +2,6 @@ package edu.sswu.harudam.ui.screens
 
 
 import androidx.compose.foundation.BorderStroke
-import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
@@ -16,7 +15,6 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.painter.Painter
-import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -29,7 +27,8 @@ import androidx.compose.runtime.setValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.saveable.rememberSaveable
 import edu.sswu.harudam.model.TravelTrip
-import edu.sswu.harudam.model.categoryLabel
+import edu.sswu.harudam.model.TravelPlace
+import edu.sswu.harudam.ui.components.TripGoogleMap
 import edu.sswu.harudam.model.dayLabel
 import edu.sswu.harudam.util.externalWebLinkDetails
 import edu.sswu.harudam.util.openExternalWebLink
@@ -143,7 +142,12 @@ fun ResultScreen(
 
                 // 지도 영역
                 ScheduleMapArea(
-                    mapPainter = mapPainter
+                    places = dailyPlaces,
+                    selectedPlaceId = dailyPlaces.getOrNull(selectedPlaceIndex)?.id,
+                    onPlaceSelected = { id ->
+                        val index = dailyPlaces.indexOfFirst { it.id == id }
+                        if (index >= 0) selectedPlaceIndex = index
+                    }
                 )
 
                 Spacer(modifier = Modifier.height(20.dp))
@@ -166,7 +170,6 @@ fun ResultScreen(
                             SchedulePlaceCard(
                                 number = index + 1,
                                 placeName = place.name,
-                                category = categoryLabel(place.category),
                                 sourceUrl = place.sourceUrl,
                                 isSelected = index == selectedPlaceIndex,
                                 onClick = {
@@ -392,47 +395,26 @@ private fun ScheduleArrowButton(
 
 @Composable
 private fun ScheduleMapArea(
-    mapPainter: Painter? = null
+    places: List<TravelPlace>,
+    selectedPlaceId: String?,
+    onPlaceSelected: (String) -> Unit
 ) {
-
     Surface(
-        modifier = Modifier
-            .fillMaxWidth()
-            .height(210.dp),
+        modifier = Modifier.fillMaxWidth().height(210.dp),
         shape = RoundedCornerShape(16.dp),
         color = Color(0xFFE3E8E5),
         shadowElevation = 4.dp,
         border = BorderStroke(3.dp, Color.White)
     ) {
-
-        Box(
-            modifier = Modifier
-                .fillMaxSize()
-                .clip(RoundedCornerShape(16.dp)),
-            contentAlignment = Alignment.Center
-        ) {
-
-            if (mapPainter != null) {
-
-                Image(
-                    painter = mapPainter,
-                    contentDescription = "여행 일정 지도",
-                    modifier = Modifier.fillMaxSize(),
-                    contentScale = ContentScale.Crop
-                )
-
-            } else {
-
-                // 추후 GoogleMap으로 교체할 영역
-                Text(
-                    text = "Google Maps 영역",
-                    fontSize = 14.sp,
-                    color = Color.Gray
-                )
-            }
-        }
+        TripGoogleMap(
+            places = places,
+            selectedPlaceId = selectedPlaceId,
+            onPlaceSelected = onPlaceSelected,
+            modifier = Modifier.fillMaxSize().clip(RoundedCornerShape(16.dp))
+        )
     }
 }
+
 
 
 // ========================================
@@ -443,7 +425,6 @@ private fun ScheduleMapArea(
 private fun SchedulePlaceCard(
     number: Int,
     placeName: String,
-    category: String,
     sourceUrl: String = "",
     isSelected: Boolean = false,
     onClick: () -> Unit = {}
@@ -539,10 +520,7 @@ private fun SchedulePlaceCard(
 
             Spacer(modifier = Modifier.width(8.dp))
 
-            // 장소 카테고리
-            if (webLink == null) {
-                PlaceCategoryTag(category = category)
-            } else {
+            if (webLink != null) {
                 TextButton(
                     onClick = { openExternalWebLink(context, webLink.url) },
                     contentPadding = PaddingValues(horizontal = 6.dp, vertical = 0.dp)
@@ -556,59 +534,10 @@ private fun SchedulePlaceCard(
 
 
 // ========================================
-// 장소 카테고리 태그
+// 장소 부가 정보
 // ========================================
 
-@Composable
-private fun PlaceCategoryTag(
-    category: String
-) {
 
-    val dotColor = when (category) {
-        "관광" -> Color(0xFF5D99BF)
-        "음식·카페" -> Color(0xFFE58F68)
-        "숙소" -> Color(0xFF9C7EC1)
-        else -> Color.Gray
-    }
-
-    Surface(
-        shape = CircleShape,
-        color = Color.White,
-        border = BorderStroke(
-            width = 1.dp,
-            color = Color(0xFFE9E2D9)
-        )
-    ) {
-        Row(
-            modifier = Modifier.padding(
-                horizontal = 10.dp,
-                vertical = 4.dp
-            ),
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-
-            // 카테고리별 원형 표시
-            Box(
-                modifier = Modifier
-                    .size(7.dp)
-                    .background(
-                        color = dotColor,
-                        shape = CircleShape
-                    )
-            )
-
-            Spacer(modifier = Modifier.width(6.dp))
-
-            // 카테고리 이름
-            Text(
-                text = category,
-                fontSize = 12.sp,
-                fontWeight = FontWeight.Medium,
-                color = Color(0xFF594A40)
-            )
-        }
-    }
-}
 
 
 // ========================================

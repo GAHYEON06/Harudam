@@ -77,21 +77,21 @@ class TravelStateRestorationTest {
         composeRule.onNodeWithText("장소 정보 확인").assertExists()
         composeRule.onNode(hasText("추가") and hasAnyAncestor(isDialog())).performClick()
         composeRule.onNode(hasSetTextAction() and hasText(title)).assertTextEquals(title)
-        composeRule.onAllNodesWithText("상호명: 테스트장소").assertCountEquals(2)
+        composeRule.onAllNodesWithText("상호명: 테스트장소").assertCountEquals(1)
         composeRule.onNode(hasSetTextAction() and hasText("테스트장소")).assertDoesNotExist()
         composeRule.onNodeWithText("여행 장소 1").assertExists()
-        composeRule.onAllNodesWithText("주소: 서울 테스트 주소").assertCountEquals(2)
-        composeRule.onNodeWithText("장소 좌표: 확인되지 않음").assertExists()
+        composeRule.onAllNodesWithText("주소: 서울 테스트 주소").assertCountEquals(1)
+        composeRule.onNodeWithText("장소 좌표: 확인되지 않음").assertDoesNotExist()
 
         restoration.emulateSavedInstanceStateRestore()
 
         composeRule.runOnIdle { assertNull(retainedImportResult.value) }
         composeRule.onNode(hasSetTextAction() and hasText(title)).assertTextEquals(title)
-        composeRule.onAllNodesWithText("상호명: 테스트장소").assertCountEquals(2)
+        composeRule.onAllNodesWithText("상호명: 테스트장소").assertCountEquals(1)
         composeRule.onNode(hasSetTextAction() and hasText("테스트장소")).assertDoesNotExist()
         composeRule.onNodeWithText("여행 장소 1").assertExists()
-        composeRule.onAllNodesWithText("주소: 서울 테스트 주소").assertCountEquals(2)
-        composeRule.onNodeWithText("장소 좌표: 확인되지 않음").assertExists()
+        composeRule.onAllNodesWithText("주소: 서울 테스트 주소").assertCountEquals(1)
+        composeRule.onNodeWithText("장소 좌표: 확인되지 않음").assertDoesNotExist()
     }
 
     @Test

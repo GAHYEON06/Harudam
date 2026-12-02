@@ -1,0 +1,4 @@
+# Keep the real local.properties private (it is ignored by Git).
+# Android Studio manages sdk.dir for this PC.
+# Add an Android-restricted Google Maps SDK key after enabling the service.
+MAPS_API_KEY=

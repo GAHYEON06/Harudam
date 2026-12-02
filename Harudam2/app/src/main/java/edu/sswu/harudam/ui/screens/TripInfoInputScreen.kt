@@ -71,7 +71,8 @@ import org.json.JSONObject
 import edu.sswu.harudam.model.PlaceDraft
 import edu.sswu.harudam.model.PlaceImportResult
 import edu.sswu.harudam.model.TripDraft
-import edu.sswu.harudam.model.categoryLabel
+import edu.sswu.harudam.ui.components.TripGoogleMap
+import edu.sswu.harudam.util.asMapTravelPlace
 
 private val CreateMint = Color(0xFFA0E8CB)
 private val CreateMintLight = Color(0xFFC7F9E5)
@@ -315,7 +316,7 @@ fun TripInfoInputScreen(
                     editable = editable,
                 )
                 Spacer(Modifier.height(18.dp))
-                CreateMapPlaceholder(places = importedPlaces)
+                CreateTripMap(places = importedPlaces)
                 Spacer(Modifier.height(14.dp))
                 Text(
                     text = "여행 장소 ${importedPlaces.size}",
@@ -489,7 +490,7 @@ fun TripInfoInputScreen(
                             )).copy(
                                 name = manualName.trim(),
                                 address = if (reviewingWebsite) "" else manualAddress.trim(),
-                                category = if (reviewingWebsite) "OTHER" else original?.category ?: "OTHER",
+                                category = "OTHER",
                                 latitude = if (reviewingWebsite) null else original?.latitude,
                                 longitude = if (reviewingWebsite) null else original?.longitude,
                                 sourceUrl = manualSourceUrl
@@ -829,77 +830,23 @@ private fun DateInputField(
 }
 
 @Composable
-private fun CreateMapPlaceholder(places: List<ImportedPlaceUi>) {
-    Box(
-        modifier = Modifier
-            .fillMaxWidth()
-            .height(160.dp)
-            .background(Color.White, RoundedCornerShape(10.dp))
-            .padding(1.dp),
-        contentAlignment = Alignment.Center,
+private fun CreateTripMap(places: List<ImportedPlaceUi>) {
+    var selectedPlaceId by rememberSaveable { mutableStateOf<String?>(null) }
+    Surface(
+        modifier = Modifier.fillMaxWidth().height(160.dp),
+        color = CreateIvory,
+        shape = RoundedCornerShape(10.dp),
+        border = androidx.compose.foundation.BorderStroke(1.dp, CreateBorder)
     ) {
-        Surface(
-            modifier = Modifier.fillMaxSize(),
-            color = CreateIvory,
-            shape = RoundedCornerShape(10.dp),
-            border = androidx.compose.foundation.BorderStroke(1.dp, CreateBorder),
-        ) {
-            if (places.isNotEmpty()) {
-                Column(
-                    modifier = Modifier.fillMaxSize().padding(horizontal = 12.dp, vertical = 8.dp),
-                    verticalArrangement = Arrangement.spacedBy(6.dp)
-                ) {
-                    Text(if (places.any { isWebsiteLink(it.sourceUrl) }) "가져온 링크 미리보기" else "가져온 장소 미리보기", color = CreateSubtext, fontSize = 11.sp, fontWeight = FontWeight.SemiBold)
-                    places.take(2).forEach { place ->
-                        Column {
-                            val website = isWebsiteLink(place.sourceUrl)
-                            Text("${if (website) "사이트 제목" else "상호명"}: ${place.name}", color = CreateText, fontSize = 12.sp, maxLines = 1)
-                            if (website) {
-                                Text("일반 링크 · ${linkDomain(place.sourceUrl)}", color = CreateSubtext, fontSize = 11.sp)
-                                Text("URL: ${place.sourceUrl}", color = CreateSubtext, fontSize = 10.sp, maxLines = 1)
-                            } else {
-                                Text(
-                                    "주소: ${place.address.ifBlank { "확인되지 않음 · 직접 입력 가능" }}",
-                                    color = CreateSubtext, fontSize = 11.sp, maxLines = 2
-                                )
-                                Text(
-                                    if (place.latitude != null && place.longitude != null) {
-                                        String.format(Locale.US, "장소 좌표: %.4f, %.4f", place.latitude, place.longitude)
-                                    } else "장소 좌표: 확인되지 않음",
-                                    color = CreateSubtext, fontSize = 10.sp
-                                )
-                            }
-                        }
-                    }
-                }
-            } else {
-                Column(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .fillMaxSize()
-                        .padding(horizontal = 20.dp),
-                    horizontalAlignment = Alignment.CenterHorizontally,
-                    verticalArrangement = Arrangement.Center,
-                ) {
-
-                    Spacer(Modifier.height(9.dp))
-                    Text(
-                        text = "지도에 표시할 장소가 없어요",
-                        color = CreateText,
-                        fontSize = 13.sp,
-                        fontWeight = FontWeight.SemiBold,
-                    )
-                    Spacer(Modifier.height(4.dp))
-                    Text(
-                        text = "장소 링크를 추가하고 정보를 확인하면 표시돼요.",
-                        color = CreateSubtext,
-                        fontSize = 11.sp,
-                    )
-                }
-            }
-        }
+        TripGoogleMap(
+            places = places.map { it.asMapTravelPlace() },
+            selectedPlaceId = selectedPlaceId,
+            onPlaceSelected = { selectedPlaceId = it },
+            modifier = Modifier.fillMaxSize()
+        )
     }
 }
+
 
 @Composable
 private fun ImportedPlaceRow(
@@ -920,7 +867,6 @@ private fun ImportedPlaceRow(
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Text("♧", color = Color(0xFF8AAE9A), fontSize = 20.sp)
                 Text("${if (website) "사이트 제목" else "상호명"}: ${place.name}", modifier = Modifier.padding(start = 9.dp).weight(1f), color = CreateText, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
-                CategoryTag(if (website) "일반 링크" else categoryLabel(place.category))
                 IconButton(onClick = onDeleteClick, enabled = enabled, modifier = Modifier.size(36.dp)) {
                     PlaceDeleteIcon(modifier = Modifier.size(16.dp))
                 }
@@ -1014,22 +960,7 @@ private fun PlaceDeleteIcon(modifier: Modifier = Modifier) {
     }
 }
 
-@Composable
-private fun CategoryTag(text: String) {
-    Surface(
-        color = Color.White,
-        shape = CircleShape,
-        border = androidx.compose.foundation.BorderStroke(1.dp, CreateBorder),
-    ) {
-        Row(
-            modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            Box(Modifier.size(6.dp).background(Color(0xFFEE8A5F), CircleShape))
-            Text(text, modifier = Modifier.padding(start = 5.dp), color = CreateText, fontSize = 11.sp)
-        }
-    }
-}
+
 
 @Preview(showBackground = true, widthDp = 360, heightDp = 800)
 @Composable

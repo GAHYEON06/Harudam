@@ -153,11 +153,11 @@ class WebLinkScreenTest {
     }
 
     private fun assertWebsiteCard(link: String) {
-        composeRule.onAllNodesWithText("사이트 제목: 여행 참고 사이트").assertCountEquals(2)
-        composeRule.onNodeWithText("일반 링크 · example.com").assertExists()
+        composeRule.onAllNodesWithText("사이트 제목: 여행 참고 사이트").assertCountEquals(1)
+        composeRule.onNodeWithText("일반 링크 · example.com").assertDoesNotExist()
         composeRule.onNodeWithText("도메인: example.com").assertExists()
-        composeRule.onAllNodesWithText("URL: $link").assertCountEquals(2)
-        composeRule.onNodeWithText("일반 링크").assertExists()
+        composeRule.onAllNodesWithText("URL: $link").assertCountEquals(1)
+        composeRule.onNodeWithText("일반 링크").assertDoesNotExist()
         composeRule.onNodeWithText("사이트 열기").assertExists()
         composeRule.onNodeWithText("주소: 사이트에서 온 장소가 아닌 값").assertDoesNotExist()
         composeRule.onNodeWithText("장소 좌표: 35.1000, 129.1000").assertDoesNotExist()

@@ -38,7 +38,6 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.zIndex
 import edu.sswu.harudam.model.TravelTrip
-import edu.sswu.harudam.model.categoryLabel
 import edu.sswu.harudam.model.dayLabel
 import edu.sswu.harudam.util.externalWebLinkDetails
 import edu.sswu.harudam.util.openExternalWebLink
@@ -58,9 +57,6 @@ private val ScheduleBorder = Color(0xFFECE5DC)
 private val ScheduleGreen = Color(0xFF4A8C76)
 private val SelectorBackground = Color(0xFFF1F8F4)
 
-private val FoodOrange = Color(0xFFEE8A5F)
-private val TourBlue = Color(0xFF4C9BC4)
-private val StayPurple = Color(0xFF9C7EC1)
 
 
 // ========================================
@@ -136,7 +132,7 @@ fun TripScheduleScreen(
 
     val importedPlaces = remember(currentTrip.id) {
         currentTrip.places.map { place ->
-            TripSchedulePlaceUi(place.id, place.name, categoryLabel(place.category), place.sourceUrl)
+            TripSchedulePlaceUi(place.id, place.name, place.category, place.sourceUrl)
         }
     }
 
@@ -146,7 +142,7 @@ fun TripScheduleScreen(
             val date = currentTrip.dates[day.dayNumber - 1]
             day.dayNumber to mutableStateListOf<TripSchedulePlaceUi>().apply {
                 addAll(currentTrip.placesOn(date).map { place ->
-                    TripSchedulePlaceUi(place.id, place.name, categoryLabel(place.category), place.sourceUrl)
+                    TripSchedulePlaceUi(place.id, place.name, place.category, place.sourceUrl)
                 })
             }
         }
@@ -840,7 +836,6 @@ private fun AvailablePlaceRow(
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis
                 )
-                ScheduleCategoryChip(category = place.category)
             } else {
                 Column(modifier = Modifier.weight(1f)) {
                     Text(
@@ -935,7 +930,6 @@ private fun SchedulePlaceRow(
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis
             )
-            ScheduleCategoryChip(category = place.category)
         } else {
             Column(modifier = Modifier.padding(start = 9.dp, end = 4.dp).weight(1f)) {
                 Text(
@@ -1104,50 +1098,10 @@ private fun PlaceOrderBadge(
 
 
 // ========================================
-// 장소 카테고리
+// 일정 편집 도우미
 // ========================================
 
-@Composable
-private fun ScheduleCategoryChip(
-    category: String
-) {
 
-    val dotColor = when (category) {
-        "관광" -> TourBlue
-        "음식·카페" -> FoodOrange
-        "숙소" -> StayPurple
-        else -> Color.Gray
-    }
-
-    Surface(
-        color = Color.White,
-        shape = CircleShape,
-        border = BorderStroke(1.dp, ScheduleBorder)
-    ) {
-
-        Row(
-            modifier = Modifier.padding(
-                horizontal = 8.dp,
-                vertical = 3.dp
-            ),
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-
-            Box(
-                modifier = Modifier
-                    .size(6.dp)
-                    .background(dotColor, CircleShape)
-            )
-
-            Text(
-                text = category,
-                modifier = Modifier.padding(start = 5.dp),
-                color = ScheduleText,
-                fontSize = 11.sp
-            )
-        }
-    }
-}
 
 
 // ========================================

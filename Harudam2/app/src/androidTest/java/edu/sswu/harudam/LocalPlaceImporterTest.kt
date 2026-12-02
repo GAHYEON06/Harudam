@@ -90,7 +90,7 @@ class LocalPlaceImporterTest {
 
         assertEquals("테스트박물관", place.name)
         assertEquals("서울특별시 용산구 테스트로 10", place.address)
-        assertEquals("TOUR", place.category)
+        assertEquals("OTHER", place.category)
         assertNull(place.latitude)
         assertNull(place.longitude)
     }

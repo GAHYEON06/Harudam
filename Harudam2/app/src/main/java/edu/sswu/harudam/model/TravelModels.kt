@@ -60,13 +60,6 @@ data class TravelTrip(
         .sortedBy { it.visitOrder ?: Int.MAX_VALUE }
 }
 
-fun categoryLabel(category: String): String = when (category) {
-    "FOOD" -> "음식·카페"
-    "TOUR" -> "관광"
-    "STAY" -> "숙소"
-    else -> "기타"
-}
-
 fun dayLabel(date: String): String = LocalDate.parse(date).format(
     DateTimeFormatter.ofPattern("MM.dd (E)", Locale.KOREAN))
 

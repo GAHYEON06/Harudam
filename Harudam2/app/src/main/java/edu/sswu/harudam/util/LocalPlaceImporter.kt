@@ -35,16 +35,12 @@ object LocalPlaceImporter {
         """,|(?:특별시|광역시|특별자치도|특별자치시)|(?:시|구|군|읍|면|동|리)\s|(?:로|길)\s*\d|丁目|番地|\b(?:street|road|avenue|boulevard|lane|drive|postcode|zip)\b|\b\d+\s+.+\b(?:st|rd|ave|blvd|ln|dr)\b""",
         RegexOption.IGNORE_CASE
     )
-    private val categories = buildMap {
-        listOf("Restaurant", "CafeOrCoffeeShop", "Bakery", "BarOrPub", "FoodEstablishment")
-            .forEach { put(it, "FOOD") }
-        listOf("Hotel", "LodgingBusiness", "Motel", "Hostel", "Resort")
-            .forEach { put(it, "STAY") }
-        listOf("TouristAttraction", "Museum", "Park", "LandmarksOrHistoricalBuildings", "Beach")
-            .forEach { put(it, "TOUR") }
-        listOf("LocalBusiness", "Place", "Accommodation", "TouristDestination", "Store")
-            .forEach { put(it, "OTHER") }
-    }
+    private val placeTypes = setOf(
+        "Restaurant", "CafeOrCoffeeShop", "Bakery", "BarOrPub", "FoodEstablishment",
+        "Hotel", "LodgingBusiness", "Motel", "Hostel", "Resort", "TouristAttraction",
+        "Museum", "Park", "LandmarksOrHistoricalBuildings", "Beach", "LocalBusiness",
+        "Place", "Accommodation", "TouristDestination", "Store"
+    )
 
     suspend fun importPlaces(url: String): List<PlaceDraft> = withContext(Dispatchers.IO) {
         val source = PlaceLinkInput.extract(url)
@@ -308,7 +304,7 @@ object LocalPlaceImporter {
                 listOf(node) + if (graph == null) emptyList() else List(graph.length()) { graph.opt(it) }.filterIsInstance<JSONObject>()
             }
             for (node in nodes) {
-                if (clean(node.opt("name"), 100).isBlank() || types(node.opt("@type")).none { it in categories }) continue
+                if (clean(node.opt("name"), 100).isBlank() || types(node.opt("@type")).none { it in placeTypes }) continue
                 val references = listOf(node.opt("url"), node.opt("@id")).filterIsInstance<String>()
                 val identities = references.mapNotNull { ref ->
                     runCatching { naverPlaceId(uri.resolve(ref)) }.getOrNull()
@@ -342,11 +338,9 @@ object LocalPlaceImporter {
         val latitude = coordinate(geo?.opt("latitude"), -90.0, 90.0)
         val longitude = coordinate(geo?.opt("longitude"), -180.0, 180.0)
         val completeCoordinates = latitude != null && longitude != null
-        val category = types(entity?.opt("@type")).mapNotNull { categories[it] }
-            .firstOrNull { it != "OTHER" } ?: "OTHER"
         return PlaceDraft(
             id = UUID.randomUUID().toString(), name = name, address = address,
-            category = category, sourceUrl = originalSource,
+            category = "OTHER", sourceUrl = originalSource,
             latitude = if (completeCoordinates) latitude else null,
             longitude = if (completeCoordinates) longitude else null
         )

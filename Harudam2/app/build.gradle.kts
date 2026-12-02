@@ -1,7 +1,21 @@
+import java.util.Properties
+
 plugins {
     alias(libs.plugins.android.application)
     alias(libs.plugins.kotlin.compose)
     id("com.google.gms.google-services")
+}
+
+val localConfiguration = Properties().apply {
+    val configurationFile = rootProject.file("local.properties")
+    if (configurationFile.isFile) configurationFile.inputStream().use { load(it) }
+}
+val mapsApiKey = providers.environmentVariable("MAPS_API_KEY")
+    .orElse(providers.gradleProperty("MAPS_API_KEY"))
+    .orElse(localConfiguration.getProperty("MAPS_API_KEY", ""))
+    .get().trim()
+require(mapsApiKey.isBlank() || mapsApiKey.matches(Regex("[A-Za-z0-9_-]{20,200}"))) {
+    "MAPS_API_KEY 형식을 확인해 주세요."
 }
 
 android {
@@ -18,6 +32,8 @@ android {
         versionName = "1.0"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
+        manifestPlaceholders["MAPS_API_KEY"] = mapsApiKey
+        buildConfigField("boolean", "MAPS_CONFIGURED", mapsApiKey.isNotBlank().toString())
         buildConfigField(
             "boolean",
             "USE_FIREBASE_EMULATORS",
@@ -72,6 +88,7 @@ dependencies {
     debugImplementation(libs.androidx.compose.ui.tooling)
     implementation("androidx.compose.material:material-icons-extended")
     implementation("androidx.navigation:navigation-compose:2.10.2")
+    implementation("com.google.maps.android:maps-compose:6.12.2")
     implementation(platform("com.google.firebase:firebase-bom:34.0.0"))
     implementation("com.google.firebase:firebase-auth")
     implementation("com.google.firebase:firebase-firestore")
