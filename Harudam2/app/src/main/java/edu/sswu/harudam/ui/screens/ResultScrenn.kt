@@ -2,6 +2,7 @@ package edu.sswu.harudam.ui.screens
 
 
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
@@ -14,6 +15,11 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.StrokeJoin
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.painter.Painter
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
@@ -29,6 +35,8 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import edu.sswu.harudam.model.TravelTrip
 import edu.sswu.harudam.model.TravelPlace
 import edu.sswu.harudam.ui.components.TripGoogleMap
+import edu.sswu.harudam.util.MapLocationResolver
+import edu.sswu.harudam.util.PlaceLinkInput
 import edu.sswu.harudam.model.dayLabel
 import edu.sswu.harudam.util.externalWebLinkDetails
 import edu.sswu.harudam.util.openExternalWebLink
@@ -47,6 +55,7 @@ private val DarkGreen = Color(0xFF145B44)
 private val DarkBrown = Color(0xFF594437)
 private val BorderGray = Color(0xFFE0E0E0)
 private val TextDark = Color(0xFF202520)
+private val CreatePinBorder = Color(0xFFE0E8E2)
 
 
 // ========================================
@@ -169,8 +178,7 @@ fun ResultScreen(
 
                             SchedulePlaceCard(
                                 number = index + 1,
-                                placeName = place.name,
-                                sourceUrl = place.sourceUrl,
+                                place = place,
                                 isSelected = index == selectedPlaceIndex,
                                 onClick = {
                                     selectedPlaceIndex = index
@@ -410,11 +418,11 @@ private fun ScheduleMapArea(
             places = places,
             selectedPlaceId = selectedPlaceId,
             onPlaceSelected = onPlaceSelected,
+            showExternalButtons = false,
             modifier = Modifier.fillMaxSize().clip(RoundedCornerShape(16.dp))
         )
     }
 }
-
 
 
 // ========================================
@@ -424,14 +432,26 @@ private fun ScheduleMapArea(
 @Composable
 private fun SchedulePlaceCard(
     number: Int,
-    placeName: String,
-    sourceUrl: String = "",
+    place: TravelPlace,
     isSelected: Boolean = false,
     onClick: () -> Unit = {}
 ) {
 
-    val webLink = externalWebLinkDetails(sourceUrl)
+    val webLink = externalWebLinkDetails(place.sourceUrl)
     val context = LocalContext.current
+
+    // 이름만 있는 테스트 장소는 Google Maps 검색 결과를 임의로 열지 않습니다.
+    // 실제 지도 링크 또는 위치 정보(좌표, 구체적 주소)가 있을 때만 활성화합니다.
+    val mapUrlHost = PlaceLinkInput.normalize(place.sourceUrl)?.let { link ->
+        runCatching { java.net.URI(link).host }.getOrNull()
+    }
+    val hasGoogleMapLink = mapUrlHost in setOf(
+        "google.com", "www.google.com", "maps.google.com",
+        "maps.app.goo.gl", "goo.gl"
+    )
+    val canOpenMap = hasGoogleMapLink ||
+            MapLocationResolver.directLocation(place) != null ||
+            MapLocationResolver.isSpecificAddress(place.address)
 
     val cardBackground =
         if (isSelected) LightMint else Color.White
@@ -490,7 +510,7 @@ private fun SchedulePlaceCard(
             // 장소 이름
             if (webLink == null) {
                 Text(
-                    text = placeName,
+                    text = place.name,
                     modifier = Modifier.weight(1f),
                     fontSize = 15.sp,
                     fontWeight = FontWeight.SemiBold,
@@ -501,7 +521,7 @@ private fun SchedulePlaceCard(
             } else {
                 Column(modifier = Modifier.weight(1f)) {
                     Text(
-                        text = placeName,
+                        text = place.name,
                         fontSize = 15.sp,
                         fontWeight = FontWeight.SemiBold,
                         color = TextDark,
@@ -518,9 +538,9 @@ private fun SchedulePlaceCard(
                 }
             }
 
-            Spacer(modifier = Modifier.width(8.dp))
-
+            // 기존 일반 웹사이트 열기 기능은 유지합니다.
             if (webLink != null) {
+                Spacer(modifier = Modifier.width(8.dp))
                 TextButton(
                     onClick = { openExternalWebLink(context, webLink.url) },
                     contentPadding = PaddingValues(horizontal = 6.dp, vertical = 0.dp)
@@ -528,16 +548,53 @@ private fun SchedulePlaceCard(
                     Text("사이트 열기", fontSize = 11.sp, color = DarkGreen)
                 }
             }
+
+            // Google 지도 열기: 각 장소 카드 오른쪽의 마커핀 버튼
+            Spacer(modifier = Modifier.width(8.dp))
+            Surface(
+                modifier = Modifier.size(40.dp),
+                color = Color.White,
+                shape = CircleShape,
+                border = BorderStroke(1.dp, CreatePinBorder),
+            ) {
+                IconButton(
+                    onClick = { MapLocationResolver.openGoogleMaps(context, place) },
+                    enabled = canOpenMap,
+                    modifier = Modifier.fillMaxSize()
+                ) {
+                    PlacePinIcon(color = if (canOpenMap) DarkGreen else Color.LightGray)
+                }
+            }
         }
     }
 }
 
 
-// ========================================
-// 장소 부가 정보
-// ========================================
-
-
+// Compose Canvas로 그리는 핀 아이콘 (material-icons-extended 의존성 불필요)
+@Composable
+private fun PlacePinIcon(color: Color) {
+    Canvas(modifier = Modifier.size(21.dp)) {
+        val w = size.width
+        val h = size.height
+        val cx = w / 2f
+        val shape = Path().apply {
+            moveTo(cx, h * 0.91f)
+            cubicTo(w * 0.36f, h * 0.70f, w * 0.16f, h * 0.47f, w * 0.16f, h * 0.35f)
+            cubicTo(w * 0.16f, h * 0.16f, w * 0.31f, h * 0.09f, cx, h * 0.09f)
+            cubicTo(w * 0.69f, h * 0.09f, w * 0.84f, h * 0.16f, w * 0.84f, h * 0.35f)
+            cubicTo(w * 0.84f, h * 0.47f, w * 0.64f, h * 0.70f, cx, h * 0.91f)
+            close()
+        }
+        drawPath(shape, color, style = Stroke(
+            width = 2.dp.toPx(), cap = StrokeCap.Round, join = StrokeJoin.Round
+        ))
+        drawCircle(
+            color = color,
+            radius = w * 0.095f,
+            center = Offset(cx, h * 0.35f)
+        )
+    }
+}
 
 
 // ========================================
