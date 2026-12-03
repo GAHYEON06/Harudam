@@ -276,8 +276,29 @@ fun TripInfoInputScreen(
                                 isPlaceUrlError = false
                                 onAddUrlClick(url) { _, _ -> }
                             } else {
-                                placeUrlMessage = "상호명이나 주소 대신 http 또는 https로 시작하는 링크 URL을 입력해 주세요."
-                                isPlaceUrlError = true
+                                // TEMP: Places API 연결 전 장소명만으로 화면 흐름을 테스트합니다.
+                                val name = sharedText.trim()
+                                if (name.isNotBlank()) {
+                                    if (importedPlaces.any { it.name.equals(name, ignoreCase = true) }) {
+                                        placeUrlMessage = "이미 추가된 장소예요."
+                                        isPlaceUrlError = true
+                                    } else {
+                                        importedPlaces.add(
+                                            PlaceDraft(
+                                                id = UUID.randomUUID().toString(),
+                                                name = name.take(100),
+                                                category = "OTHER",
+                                                latitude = null,
+                                                longitude = null,
+                                                address = "",
+                                                sourceUrl = ""
+                                            )
+                                        )
+                                        placeListUrl = ""
+                                        placeUrlMessage = "임시 장소를 추가했어요. 위치 정보는 아직 없어요."
+                                        isPlaceUrlError = false
+                                    }
+                                }
                             }
                         }
                     },
@@ -701,7 +722,7 @@ private fun CreateTripForm(
             }
 
             Spacer(Modifier.height(8.dp))
-            FormLabel("장소·사이트 링크 URL", modifier = Modifier.padding(start = 2.dp))
+            FormLabel("장소 이름 또는 공유 링크", modifier = Modifier.padding(start = 2.dp))
             Spacer(Modifier.height(4.dp))
             Row(
                 modifier = Modifier.fillMaxWidth(),
@@ -712,7 +733,7 @@ private fun CreateTripForm(
                     value = placeListUrl,
                     onValueChange = onPlaceListUrlChange,
                     keyboardOptions = KeyboardOptions(
-                        keyboardType = KeyboardType.Uri,
+                        keyboardType = KeyboardType.Text,
                         autoCorrectEnabled = false
                     ),
                     trailingIcon = {
@@ -729,7 +750,7 @@ private fun CreateTripForm(
                     placeholder = {
                         Text(
                             text = if (placesEnabled) {
-                                "https:// 공유 링크"
+                                "장소 이름 입력 (임시 테스트 가능)"
                             } else {
                                 "여행 이름과 날짜를 먼저 입력"
                             },
