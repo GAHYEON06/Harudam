@@ -1,7 +1,6 @@
 
 package edu.sswu.harudam.ui.screens
 
-import android.app.DatePickerDialog
 import android.content.Context
 import android.content.ClipboardManager
 import android.content.Intent
@@ -26,6 +25,9 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.IconButton
@@ -149,6 +151,7 @@ fun TripInfoInputScreen(
         submittedDraftJson?.let(::savedTripDraft)
     }
     val editable = !isLoading && submittedDraft == null
+    var showDateSheet by rememberSaveable { mutableStateOf(false) }
     var showManualEntry by rememberSaveable { mutableStateOf(false) }
     var manualName by rememberSaveable { mutableStateOf("") }
     var manualAddress by rememberSaveable { mutableStateOf("") }
@@ -250,15 +253,7 @@ fun TripInfoInputScreen(
                     onTripNameChange = { if (editable) tripName = it.take(60) },
                     startDateMillis = startDateMillis,
                     endDateMillis = endDateMillis,
-                    onStartDateSelected = { selectedDate ->
-                        if (editable) {
-                            startDateMillis = selectedDate
-                            if (endDateMillis != null && endDateMillis!! < selectedDate) {
-                                endDateMillis = null
-                            }
-                        }
-                    },
-                    onEndDateSelected = { if (editable) endDateMillis = it },
+                    onDateFieldClick = { if (editable) showDateSheet = true },
                     placeListUrl = placeListUrl,
                     onPlaceListUrlChange = {
                         if (editable) {
@@ -565,6 +560,214 @@ fun TripInfoInputScreen(
             }
         }
     }
+
+    if (showDateSheet && editable) {
+        TripDateRangeSheet(
+            startDateMillis = startDateMillis,
+            endDateMillis = endDateMillis,
+            onDismiss = { showDateSheet = false },
+            onConfirm = { start, end ->
+                startDateMillis = start
+                endDateMillis = end
+                showDateSheet = false
+            }
+        )
+    }
+}
+
+
+// Trip date picker: custom bottom sheet matching the HARUDAM design.
+// Dates are stored as local midnight milliseconds, consistent with the existing trip form.
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun TripDateRangeSheet(
+    startDateMillis: Long?,
+    endDateMillis: Long?,
+    onDismiss: () -> Unit,
+    onConfirm: (Long, Long) -> Unit,
+) {
+    val brown = Color(0xFF58473D)
+    val rangeColor = Color(0xFFEFE8E1)
+    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+    var selectedStart by rememberSaveable { mutableStateOf(startDateMillis) }
+    var selectedEnd by rememberSaveable { mutableStateOf(endDateMillis) }
+    var monthOffset by rememberSaveable { mutableStateOf(0) }
+
+    val displayedMonth = remember(startDateMillis, monthOffset) {
+        Calendar.getInstance().apply {
+            timeInMillis = startDateMillis ?: System.currentTimeMillis()
+            set(Calendar.DAY_OF_MONTH, 1)
+            set(Calendar.HOUR_OF_DAY, 0)
+            set(Calendar.MINUTE, 0)
+            set(Calendar.SECOND, 0)
+            set(Calendar.MILLISECOND, 0)
+            add(Calendar.MONTH, monthOffset)
+        }
+    }
+    val monthLength = displayedMonth.getActualMaximum(Calendar.DAY_OF_MONTH)
+    val leadingEmptyCells = displayedMonth.get(Calendar.DAY_OF_WEEK) - Calendar.SUNDAY
+    val dateLabelFormat = remember { SimpleDateFormat("M월 d일 (E)", Locale.KOREA) }
+    val nights = if (selectedStart != null && selectedEnd != null) {
+        // Noon-based comparison avoids a one-hour DST transition shifting the day count.
+        val from = Calendar.getInstance().apply {
+            timeInMillis = selectedStart!!
+            set(Calendar.HOUR_OF_DAY, 12)
+        }
+        val to = Calendar.getInstance().apply {
+            timeInMillis = selectedEnd!!
+            set(Calendar.HOUR_OF_DAY, 12)
+        }
+        ((to.timeInMillis - from.timeInMillis) / (24L * 60 * 60 * 1000)).toInt()
+    } else null
+    val validRange = nights != null && nights in 0..365
+
+    ModalBottomSheet(
+        onDismissRequest = onDismiss,
+        sheetState = sheetState,
+        containerColor = CreateIvory,
+        scrimColor = Color.Black.copy(alpha = 0.35f),
+        shape = RoundedCornerShape(topStart = 20.dp, topEnd = 20.dp),
+        dragHandle = {
+            Box(
+                modifier = Modifier
+                    .padding(top = 13.dp, bottom = 20.dp)
+                    .width(36.dp)
+                    .height(4.dp)
+                    .background(Color(0xFFD9D9D9), RoundedCornerShape(2.dp))
+            )
+        },
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 20.dp)
+                .padding(bottom = 24.dp)
+        ) {
+            Text("여행 날짜", color = brown, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
+            Spacer(Modifier.height(17.dp))
+            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(18.dp)) {
+                listOf("Leave" to selectedStart, "Arrive" to selectedEnd).forEach { (label, date) ->
+                    Surface(
+                        modifier = Modifier.weight(1f).height(50.dp),
+                        color = Color.White,
+                        shape = RoundedCornerShape(8.dp),
+                        border = androidx.compose.foundation.BorderStroke(1.dp, CreateBorder)
+                    ) {
+                        Column(modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp)) {
+                            Text(label, color = CreateSubtext, fontSize = 9.sp)
+                            Text(
+                                date?.let { dateLabelFormat.format(Date(it)) } ?: "날짜 선택",
+                                fontSize = 12.sp,
+                                color = brown,
+                                fontWeight = FontWeight.SemiBold
+                            )
+                        }
+                    }
+                }
+            }
+            Spacer(Modifier.height(18.dp))
+
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween
+            ) {
+                TextButton(onClick = { monthOffset -= 1 }) {
+                    Text("‹", color = brown, fontSize = 24.sp)
+                }
+                Text(
+                    "${displayedMonth.get(Calendar.YEAR)}년 ${displayedMonth.get(Calendar.MONTH) + 1}월",
+                    fontSize = 17.sp, fontWeight = FontWeight.Bold, color = brown
+                )
+                TextButton(onClick = { monthOffset += 1 }) {
+                    Text("›", color = brown, fontSize = 24.sp)
+                }
+            }
+            Row(modifier = Modifier.fillMaxWidth()) {
+                listOf("일", "월", "화", "수", "목", "금", "토").forEachIndexed { index, label ->
+                    Box(modifier = Modifier.weight(1f).height(30.dp), contentAlignment = Alignment.Center) {
+                        Text(
+                            label, fontSize = 12.sp,
+                            color = if (index == 0) Color(0xFFC57777) else CreateSubtext
+                        )
+                    }
+                }
+            }
+            for (week in 0 until 6) {
+                Row(modifier = Modifier.fillMaxWidth()) {
+                    for (weekday in 0 until 7) {
+                        val day = week * 7 + weekday - leadingEmptyCells + 1
+                        if (day !in 1..monthLength) {
+                            Spacer(Modifier.weight(1f).height(43.dp))
+                        } else {
+                            val dayMillis = Calendar.getInstance().apply {
+                                set(displayedMonth.get(Calendar.YEAR), displayedMonth.get(Calendar.MONTH), day, 0, 0, 0)
+                                set(Calendar.MILLISECOND, 0)
+                            }.timeInMillis
+                            val endpoint = dayMillis == selectedStart || dayMillis == selectedEnd
+                            val inRange = selectedStart != null && selectedEnd != null &&
+                                dayMillis > selectedStart!! && dayMillis < selectedEnd!!
+                            Box(
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .height(43.dp)
+                                    .background(
+                                        if (inRange) rangeColor else Color.Transparent,
+                                        RoundedCornerShape(4.dp)
+                                    )
+                                    .clickable {
+                                        if (selectedStart == null || selectedEnd != null || dayMillis < selectedStart!!) {
+                                            selectedStart = dayMillis
+                                            selectedEnd = null
+                                        } else {
+                                            selectedEnd = dayMillis
+                                        }
+                                    },
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Box(
+                                    modifier = Modifier
+                                        .size(36.dp)
+                                        .background(
+                                            if (endpoint) brown else Color.Transparent,
+                                            CircleShape
+                                        ),
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    Text(
+                                        day.toString(), fontSize = 13.sp,
+                                        color = if (endpoint) Color.White else brown,
+                                        fontWeight = if (endpoint) FontWeight.Bold else FontWeight.Normal
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+            Spacer(Modifier.height(16.dp))
+            Surface(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(49.dp)
+                    .clickable(enabled = validRange) {
+                        onConfirm(selectedStart!!, selectedEnd!!)
+                    },
+                color = if (validRange) brown else Color(0xFFADA29B),
+                shape = RoundedCornerShape(8.dp)
+            ) {
+                Box(contentAlignment = Alignment.Center) {
+                    Text(
+                        if (validRange) "${nights}박 ${nights!! + 1}일로 떠나기"
+                        else "출발일과 도착일 선택",
+                        color = Color.White,
+                        fontSize = 14.sp,
+                        fontWeight = FontWeight.SemiBold
+                    )
+                }
+            }
+        }
+    }
 }
 
 @Composable
@@ -605,8 +808,7 @@ private fun CreateTripForm(
     onTripNameChange: (String) -> Unit,
     startDateMillis: Long?,
     endDateMillis: Long?,
-    onStartDateSelected: (Long) -> Unit,
-    onEndDateSelected: (Long) -> Unit,
+    onDateFieldClick: () -> Unit,
     placeListUrl: String,
     onPlaceListUrlChange: (String) -> Unit,
     onAddUrlClick: (String) -> Unit,
@@ -666,23 +868,7 @@ private fun CreateTripForm(
                     placeholder = "시작 날짜",
                     enabled = editable,
                     modifier = Modifier.width(114.dp),
-                    onClick = {
-                        val initial = startDateMillis?.let { Calendar.getInstance().apply { timeInMillis = it } }
-                            ?: Calendar.getInstance()
-                        DatePickerDialog(
-                            context,
-                            { _, year, month, day ->
-                                val selected = Calendar.getInstance().apply {
-                                    set(year, month, day, 0, 0, 0)
-                                    set(Calendar.MILLISECOND, 0)
-                                }
-                                onStartDateSelected(selected.timeInMillis)
-                            },
-                            initial.get(Calendar.YEAR),
-                            initial.get(Calendar.MONTH),
-                            initial.get(Calendar.DAY_OF_MONTH),
-                        ).show()
-                    },
+                    onClick = onDateFieldClick,
                 )
                 Text("~", color = CreateText, fontSize = 15.sp)
                 DateInputField(
@@ -690,25 +876,7 @@ private fun CreateTripForm(
                     placeholder = "종료 날짜",
                     enabled = editable,
                     modifier = Modifier.width(118.dp),
-                    onClick = {
-                        val initialMillis = endDateMillis ?: startDateMillis ?: System.currentTimeMillis()
-                        val initial = Calendar.getInstance().apply { timeInMillis = initialMillis }
-                        DatePickerDialog(
-                            context,
-                            { _, year, month, day ->
-                                val selected = Calendar.getInstance().apply {
-                                    set(year, month, day, 0, 0, 0)
-                                    set(Calendar.MILLISECOND, 0)
-                                }
-                                onEndDateSelected(selected.timeInMillis)
-                            },
-                            initial.get(Calendar.YEAR),
-                            initial.get(Calendar.MONTH),
-                            initial.get(Calendar.DAY_OF_MONTH),
-                        ).apply {
-                            startDateMillis?.let { datePicker.minDate = it }
-                        }.show()
-                    },
+                    onClick = onDateFieldClick,
                 )
             }
 
