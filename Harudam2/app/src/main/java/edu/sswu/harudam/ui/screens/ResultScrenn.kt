@@ -1,6 +1,8 @@
 package edu.sswu.harudam.ui.screens
 
 import android.content.Context
+import android.widget.Toast
+import java.io.File
 
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
@@ -32,14 +34,23 @@ import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.Image
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
+import edu.sswu.harudam.ui.share.TripShareDay
+import edu.sswu.harudam.ui.share.TripShareExporter
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import edu.sswu.harudam.model.TravelTrip
 import edu.sswu.harudam.model.TravelPlace
 import edu.sswu.harudam.ui.components.TripGoogleMap
@@ -113,6 +124,22 @@ fun ResultScreen(
     var showDiscardDialog by rememberSaveable(currentTrip.id) { mutableStateOf(false) }
     var memoDraft by rememberSaveable(currentTrip.id, currentDateKey) { mutableStateOf("") }
 
+    // 공유는 기존 메모/장소 데이터를 읽기만 합니다. 저장된 정보나 지도 동작은 바꾸지 않습니다.
+    val shareScope = rememberCoroutineScope()
+    var showShareOptions by remember { mutableStateOf(false) }
+    var showSharePreview by remember { mutableStateOf(false) }
+    var shareAllDays by remember { mutableStateOf(false) }
+    var includeMemos by remember { mutableStateOf(false) }
+    var shareFiles by remember { mutableStateOf<List<File>>(emptyList()) }
+    var previewIndex by remember { mutableIntStateOf(0) }
+    var shareBusy by remember { mutableStateOf(false) }
+
+    fun readDayMemo(index: Int): String {
+        val dateKey = currentTrip.dates[index].toString()
+        val key = "daily_note:${currentTrip.id.length}:${currentTrip.id}:$dateKey"
+        return memoPreferences?.getString(key, "").orEmpty()
+    }
+
     val onMemoDismissRequest = {
         val saved = memoPreferences?.getString(memoStorageKey, "").orEmpty()
         if (memoDraft != saved) showDiscardDialog = true
@@ -156,7 +183,8 @@ fun ResultScreen(
                     onMemoClick = {
                         memoDraft = memoPreferences?.getString(memoStorageKey, "").orEmpty()
                         showMemoDialog = true
-                    }
+                    },
+                    onShareClick = { showShareOptions = true }
                 )
 
                 Spacer(modifier = Modifier.height(16.dp))
@@ -227,6 +255,81 @@ fun ResultScreen(
                 Spacer(modifier = Modifier.height(24.dp))
             }
         }
+    }
+
+    if (showShareOptions) {
+        TripShareOptionsDialog(
+            shareAllDays = shareAllDays,
+            onShareAllDaysChange = { shareAllDays = it },
+            includeMemo = includeMemos,
+            onIncludeMemoChange = { includeMemos = it },
+            isWorking = shareBusy,
+            onDismiss = { if (!shareBusy) showShareOptions = false },
+            onCreatePreview = {
+                if (!shareBusy) {
+                    val indexes = if (shareAllDays) currentTrip.dates.indices.toList()
+                    else listOf(selectedDayIndex)
+                    val input = indexes.map { index ->
+                        TripShareDay(
+                            dayNumber = index + 1,
+                            dateLabel = dates[index],
+                            places = placesByDay[index],
+                            memo = if (includeMemos) readDayMemo(index) else ""
+                        )
+                    }
+                    shareScope.launch {
+                        shareBusy = true
+                        try {
+                            val result = TripShareExporter.createImages(
+                                context = context,
+                                tripTitle = currentTrip.title,
+                                tripPeriod = currentTrip.dateText,
+                                days = input,
+                                includeMemo = includeMemos
+                            )
+                            shareFiles = result
+                            previewIndex = 0
+                            showShareOptions = false
+                            showSharePreview = true
+                        } catch (e: Exception) {
+                            Toast.makeText(context, e.message ?: "이미지 생성에 실패했어요.", Toast.LENGTH_LONG).show()
+                        } finally {
+                            shareBusy = false
+                        }
+                    }
+                }
+            }
+        )
+    }
+
+    if (showSharePreview && shareFiles.isNotEmpty()) {
+        TripSharePreviewDialog(
+            files = shareFiles,
+            currentIndex = previewIndex,
+            onIndexChange = { previewIndex = it },
+            isWorking = shareBusy,
+            onDismiss = { if (!shareBusy) showSharePreview = false },
+            onSave = {
+                if (!shareBusy) shareScope.launch {
+                    shareBusy = true
+                    try {
+                        val count = TripShareExporter.saveToGallery(context, shareFiles)
+                        Toast.makeText(context, "갤러리에 ${count}장 저장했어요.", Toast.LENGTH_LONG).show()
+                    } catch (e: Exception) {
+                        Toast.makeText(context, e.message ?: "저장에 실패했어요.", Toast.LENGTH_LONG).show()
+                    } finally {
+                        shareBusy = false
+                    }
+                }
+            },
+            onShare = {
+                try {
+                    TripShareExporter.launchAndroidShare(context, shareFiles)
+                } catch (e: Exception) {
+                    Toast.makeText(context, "이미지를 공유할 수 없어요: ${e.message}", Toast.LENGTH_LONG).show()
+                }
+            }
+        )
     }
 
     if (showMemoDialog) {
@@ -328,7 +431,8 @@ private fun TripScheduleHeader(
     onBackClick: () -> Unit,
     title: String,
     period: String,
-    onMemoClick: () -> Unit
+    onMemoClick: () -> Unit,
+    onShareClick: () -> Unit
 ) {
 
     Row(
@@ -363,13 +467,24 @@ private fun TripScheduleHeader(
         Spacer(modifier = Modifier.width(8.dp))
 
         Surface(
-            modifier = Modifier.size(48.dp),
+            modifier = Modifier.size(44.dp),
             color = Color.White.copy(alpha = 0.95f),
             shape = RoundedCornerShape(13.dp),
             shadowElevation = 1.dp
         ) {
             IconButton(onClick = onMemoClick, modifier = Modifier.fillMaxSize()) {
-                MemoNotebookIcon(color = DarkGreen, modifier = Modifier.size(26.dp))
+                MemoNotebookIcon(color = DarkGreen, modifier = Modifier.size(24.dp))
+            }
+        }
+        Spacer(modifier = Modifier.width(8.dp))
+        Surface(
+            modifier = Modifier.size(44.dp),
+            color = Color.White.copy(alpha = 0.95f),
+            shape = RoundedCornerShape(13.dp),
+            shadowElevation = 1.dp
+        ) {
+            IconButton(onClick = onShareClick, modifier = Modifier.fillMaxSize()) {
+                ShareOutlineIcon(color = DarkGreen)
             }
         }
     }
@@ -503,13 +618,21 @@ private fun ScheduleMapArea(
         shadowElevation = 4.dp,
         border = BorderStroke(3.dp, Color.White)
     ) {
-        TripGoogleMap(
-            places = places,
-            selectedPlaceId = selectedPlaceId,
-            onPlaceSelected = onPlaceSelected,
-            showExternalButtons = false,
-            modifier = Modifier.fillMaxSize().clip(RoundedCornerShape(16.dp))
-        )
+        if (LocalInspectionMode.current) {
+            // osmdroid MapView는 Android Studio Compose Preview에서 초기화되지 않습니다.
+            // 실제 앱에서는 아래 TripGoogleMap을 그대로 사용합니다.
+            Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                Text("지도 미리보기 · 실제 지도는 앱 실행 시 표시", color = DarkGreen, fontSize = 12.sp)
+            }
+        } else {
+            TripGoogleMap(
+                places = places,
+                selectedPlaceId = selectedPlaceId,
+                onPlaceSelected = onPlaceSelected,
+                showExternalButtons = false,
+                modifier = Modifier.fillMaxSize().clip(RoundedCornerShape(16.dp))
+            )
+        }
     }
 }
 
@@ -836,6 +959,190 @@ private fun MemoNotebookIcon(color: Color, modifier: Modifier = Modifier) {
             color, Offset(w * 0.58f, h * 0.82f), Offset(w * 0.90f, h * 0.43f),
             strokeWidth = 3.0.dp.toPx(), cap = StrokeCap.Round
         )
+    }
+}
+
+// ========================================
+// 여행 일정 공유: 옵션 선택 → 실제 PNG 미리보기 → 저장 또는 공유
+// ========================================
+
+@Composable
+private fun ShareOutlineIcon(color: Color) {
+    Canvas(modifier = Modifier.size(25.dp)) {
+        val w = size.width
+        val h = size.height
+        val points = listOf(
+            Offset(w * 0.26f, h * 0.49f),
+            Offset(w * 0.75f, h * 0.20f),
+            Offset(w * 0.75f, h * 0.80f)
+        )
+        drawLine(color, points[0], points[1], strokeWidth = 2.dp.toPx())
+        drawLine(color, points[0], points[2], strokeWidth = 2.dp.toPx())
+        points.forEach { point -> drawCircle(color, radius = 4.dp.toPx(), center = point) }
+    }
+}
+
+@Composable
+private fun TripShareOptionsDialog(
+    shareAllDays: Boolean,
+    onShareAllDaysChange: (Boolean) -> Unit,
+    includeMemo: Boolean,
+    onIncludeMemoChange: (Boolean) -> Unit,
+    isWorking: Boolean,
+    onDismiss: () -> Unit,
+    onCreatePreview: () -> Unit,
+) {
+    Dialog(onDismissRequest = onDismiss, properties = DialogProperties(usePlatformDefaultWidth = false)) {
+        Surface(
+            modifier = Modifier.fillMaxWidth(0.90f),
+            shape = RoundedCornerShape(23.dp),
+            color = Color.White,
+        ) {
+            Column(modifier = Modifier.padding(20.dp)) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text("여행 일정 공유", fontSize = 20.sp, fontWeight = FontWeight.Bold,
+                        color = TextDark, modifier = Modifier.weight(1f))
+                    IconButton(onClick = onDismiss, enabled = !isWorking) {
+                        Text("×", fontSize = 26.sp, color = Color.DarkGray)
+                    }
+                }
+                Text("날짜별 일정 카드를 이미지로 만들어요.", fontSize = 13.sp, color = Color.Gray)
+                Spacer(Modifier.height(18.dp))
+
+                listOf(
+                    Triple(false, "현재 날짜만 공유", "지금 선택한 일차만 이미지로 만들기"),
+                    Triple(true, "전체 일정 공유", "1일차부터 마지막 날까지 이미지로 만들기")
+                ).forEach { (all, title, subtitle) ->
+                    Surface(
+                        onClick = { if (!isWorking) onShareAllDaysChange(all) },
+                        modifier = Modifier.fillMaxWidth().padding(bottom = 10.dp),
+                        color = if (shareAllDays == all) MemoMintPale else Color.White,
+                        shape = RoundedCornerShape(12.dp),
+                        border = BorderStroke(1.dp, if (shareAllDays == all) MemoMint else BorderGray)
+                    ) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 10.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            RadioButton(
+                                selected = shareAllDays == all,
+                                onClick = { if (!isWorking) onShareAllDaysChange(all) },
+                                enabled = !isWorking,
+                                colors = RadioButtonDefaults.colors(selectedColor = DarkGreen)
+                            )
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(title, fontSize = 14.sp, fontWeight = FontWeight.SemiBold, color = TextDark)
+                                Text(subtitle, fontSize = 11.sp, color = Color.Gray)
+                            }
+                        }
+                    }
+                }
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Checkbox(
+                        checked = includeMemo,
+                        onCheckedChange = { if (!isWorking) onIncludeMemoChange(it) },
+                        enabled = !isWorking,
+                        colors = CheckboxDefaults.colors(checkedColor = DarkGreen)
+                    )
+                    Text("저장된 날짜별 메모 포함", fontSize = 13.sp, color = TextDark)
+                }
+                Text("이미지에는 지도를 제외하고 장소명과 확인된 주소만 표시해요.",
+                    fontSize = 11.sp, color = Color.Gray)
+                Spacer(Modifier.height(16.dp))
+                Surface(
+                    onClick = onCreatePreview,
+                    enabled = !isWorking,
+                    modifier = Modifier.fillMaxWidth().height(50.dp),
+                    shape = RoundedCornerShape(12.dp),
+                    color = MemoMint
+                ) {
+                    Box(contentAlignment = Alignment.Center) {
+                        if (isWorking) CircularProgressIndicator(
+                            modifier = Modifier.size(24.dp), color = DarkGreen, strokeWidth = 2.dp
+                        ) else Text("이미지 미리보기", color = DarkGreen,
+                            fontWeight = FontWeight.Bold, fontSize = 15.sp)
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun TripSharePreviewDialog(
+    files: List<File>,
+    currentIndex: Int,
+    onIndexChange: (Int) -> Unit,
+    isWorking: Boolean,
+    onDismiss: () -> Unit,
+    onSave: () -> Unit,
+    onShare: () -> Unit,
+) {
+    val safeIndex = currentIndex.coerceIn(0, files.lastIndex)
+    val preview = remember(files, safeIndex) {
+        TripShareExporter.previewBitmap(files[safeIndex])
+    }
+    Dialog(onDismissRequest = onDismiss, properties = DialogProperties(usePlatformDefaultWidth = false)) {
+        Surface(
+            modifier = Modifier.fillMaxWidth(0.93f),
+            shape = RoundedCornerShape(23.dp),
+            color = Color.White
+        ) {
+            Column(modifier = Modifier.padding(18.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text("공유 이미지 미리보기", modifier = Modifier.weight(1f),
+                        fontSize = 18.sp, color = TextDark, fontWeight = FontWeight.Bold)
+                    IconButton(onClick = onDismiss, enabled = !isWorking) {
+                        Text("×", color = Color.DarkGray, fontSize = 26.sp)
+                    }
+                }
+                if (preview != null) {
+                    Image(
+                        bitmap = preview.asImageBitmap(),
+                        contentDescription = "여행 일정 이미지 ${safeIndex + 1}번",
+                        modifier = Modifier.fillMaxWidth().height(360.dp),
+                        contentScale = ContentScale.Fit,
+                    )
+                } else {
+                    Box(Modifier.fillMaxWidth().height(360.dp), contentAlignment = Alignment.Center) {
+                        Text("미리보기를 불러오지 못했어요.", color = Color.Gray)
+                    }
+                }
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    TextButton(onClick = { onIndexChange(safeIndex - 1) }, enabled = safeIndex > 0) {
+                        Text("‹ 이전", color = DarkGreen)
+                    }
+                    Text("${safeIndex + 1} / ${files.size}",
+                        modifier = Modifier.weight(1f), fontSize = 13.sp,
+                        color = TextDark, textAlign = androidx.compose.ui.text.style.TextAlign.Center)
+                    TextButton(onClick = { onIndexChange(safeIndex + 1) }, enabled = safeIndex < files.lastIndex) {
+                        Text("다음 ›", color = DarkGreen)
+                    }
+                }
+                Spacer(Modifier.height(10.dp))
+                Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Surface(
+                        modifier = Modifier.weight(1f).height(48.dp),
+                        onClick = onSave, enabled = !isWorking,
+                        color = MemoMintPale, shape = RoundedCornerShape(12.dp)
+                    ) {
+                        Box(contentAlignment = Alignment.Center) {
+                            Text(if (isWorking) "저장 중…" else "이미지 저장", color = DarkGreen,
+                                fontWeight = FontWeight.SemiBold)
+                        }
+                    }
+                    Surface(
+                        modifier = Modifier.weight(1f).height(48.dp),
+                        onClick = onShare, enabled = !isWorking,
+                        color = MemoMint, shape = RoundedCornerShape(12.dp)
+                    ) {
+                        Box(contentAlignment = Alignment.Center) {
+                            Text("공유하기", color = DarkGreen, fontWeight = FontWeight.SemiBold)
+                        }
+                    }
+                }
+            }
+        }
     }
 }
 
