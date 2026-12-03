@@ -41,7 +41,8 @@ data class TravelTrip(
     val id: String, val title: String,
     val startDate: String, val endDate: String,
     val version: Long, val placesConfirmed: Boolean,
-    val places: List<TravelPlace>
+    val places: List<TravelPlace>,
+    val dailyMemos: Map<String, String> = emptyMap()
 ) {
     val dates: List<String> get() {
         val start = LocalDate.parse(startDate)

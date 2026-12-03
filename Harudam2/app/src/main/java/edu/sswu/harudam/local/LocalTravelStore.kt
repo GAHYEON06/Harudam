@@ -4,6 +4,8 @@ import android.content.Context
 import edu.sswu.harudam.util.LinkLimits
 import androidx.room.InvalidationTracker
 import androidx.room.Room
+import androidx.room.migration.Migration
+import androidx.sqlite.db.SupportSQLiteDatabase
 import edu.sswu.harudam.model.PlaceDraft
 import edu.sswu.harudam.model.TravelPlace
 import edu.sswu.harudam.model.TravelTrip
@@ -34,8 +36,15 @@ class LocalTravelStore(private val database: TravelDatabase) : AutoCloseable {
     private val dao = database.travelDao()
 
     companion object {
+        val MIGRATION_1_2 = object : Migration(1, 2) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("CREATE TABLE IF NOT EXISTS `daily_memos` (`tripId` TEXT NOT NULL, `date` TEXT NOT NULL, `text` TEXT NOT NULL, PRIMARY KEY(`tripId`, `date`), FOREIGN KEY(`tripId`) REFERENCES `trips`(`id`) ON UPDATE NO ACTION ON DELETE CASCADE)")
+            }
+        }
+
         fun open(context: Context, name: String = "harudam-travel.db"): LocalTravelStore {
             val db = Room.databaseBuilder(context.applicationContext, TravelDatabase::class.java, name)
+                .addMigrations(MIGRATION_1_2)
                 .build()
             return LocalTravelStore(db)
         }
@@ -44,7 +53,7 @@ class LocalTravelStore(private val database: TravelDatabase) : AutoCloseable {
     fun observeTrips(uid: String): Flow<List<TravelTrip>> {
         checkUid(uid)
         return callbackFlow {
-            val observer = object : InvalidationTracker.Observer("trips", "places") {
+            val observer = object : InvalidationTracker.Observer("trips", "places", "daily_memos") {
                 override fun onInvalidated(tables: Set<String>) {
                     trySend(Unit)
                 }
@@ -183,8 +192,8 @@ class LocalTravelStore(private val database: TravelDatabase) : AutoCloseable {
             checkVersion(saved, trip.version)
             if (dao.listPlaces(saved.id).any { p ->
                     p.visitDate?.let { it < start || it > end } == true
-                }) {
-                fail("FAILED_PRECONDITION", "새 여행 기간 밖에 일정이 있어요. 먼저 일정을 옮겨 주세요.")
+                } || dao.listMemos(saved.id).any { it.date < start || it.date > end }) {
+                fail("FAILED_PRECONDITION", "새 여행 기간 밖에 일정이나 메모가 있어요. 여행 기간을 다시 확인해 주세요.")
             }
             saved.title = normalizedTitle
             saved.startDate = start
@@ -207,6 +216,53 @@ class LocalTravelStore(private val database: TravelDatabase) : AutoCloseable {
             Unit
         }
     }
+
+    suspend fun saveDailyMemo(uid: String, trip: TravelTrip, date: String, text: String) =
+        withContext(Dispatchers.IO) {
+            checkUid(uid)
+            checkedDate(date, "메모 날짜")
+            if (text.length > 1_000) fail("INVALID_ARGUMENT", "메모는 최대 1,000자까지 입력할 수 있어요.")
+            transaction {
+                val saved = ownedTrip(uid, trip.id)
+                checkVersion(saved, trip.version)
+                if (date < saved.startDate || date > saved.endDate) {
+                    fail("INVALID_ARGUMENT", "메모 날짜가 여행 기간을 벗어났어요.")
+                }
+                val normalized = if (text.isBlank()) "" else text
+                val previous = dao.listMemos(saved.id).find { it.date == date }
+                if (previous?.text == normalized) return@transaction Unit
+                dao.saveMemo(DailyMemoEntity().apply {
+                    tripId = saved.id
+                    this.date = date
+                    this.text = normalized
+                })
+                saved.version += 1
+                saved.updatedAt = System.currentTimeMillis()
+                dao.updateTrip(saved)
+                Unit
+            }
+        }
+
+    /** Import legacy FE preferences only after verifying that the caller owns the trip. */
+    suspend fun importLegacyMemos(uid: String, tripId: String, memos: Map<String, String>) =
+        withContext(Dispatchers.IO) {
+            checkUid(uid)
+            transaction {
+                val trip = ownedTrip(uid, tripId)
+                val existing = dao.listMemos(tripId).map { it.date }.toSet()
+                memos.forEach { (date, text) ->
+                    checkedDate(date, "메모 날짜")
+                    if (date >= trip.startDate && date <= trip.endDate && date !in existing) {
+                        dao.saveMemo(DailyMemoEntity().apply {
+                            this.tripId = tripId
+                            this.date = date
+                            this.text = text.take(1_000)
+                        })
+                    }
+                }
+                Unit
+            }
+        }
 
     override fun close() = database.close()
 
@@ -335,6 +391,7 @@ class LocalTravelStore(private val database: TravelDatabase) : AutoCloseable {
     private fun toModel(trip: TripEntity, places: List<PlaceEntity>) = TravelTrip(
         id = trip.id, title = trip.title, startDate = trip.startDate, endDate = trip.endDate,
         version = trip.version, placesConfirmed = trip.placesConfirmed,
+        dailyMemos = dao.listMemos(trip.id).associate { it.date to it.text },
         places = places.map { p ->
             TravelPlace(p.id, p.name, p.address, p.category, p.sourceUrl,
                 p.latitude, p.longitude, p.visitDate, p.visitOrder, p.note, p.visitTime)

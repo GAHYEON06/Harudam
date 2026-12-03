@@ -4,6 +4,7 @@ Kotlin/Jetpack Compose Android 여행 일정 앱입니다. Android Studio에서 
 
 ## 현재 기능
 
+- 2026-12-03 `feature/fe-ui-update` 화면을 BE에 연결했습니다. 장소 이름 검색(Photon/OpenStreetMap), 실제 검색 결과 선택과 지도 표시, Room 날짜별 메모, 메모를 포함한 일정 이미지 공유를 지원합니다. [구현 범위와 검증 방법](docs/FRONTEND_BACKEND_20261203.md).
 - `edu.sswu.harudam` 패키지 및 앱 ID.
 - Firebase 이메일 회원가입·로그인과 Google 로그인 연결. 사용자 프로필은 기존 Firebase 연결을 유지합니다.
 - 여행·장소·일정은 Room 2.8.5(SQLite)에 기기별로 저장합니다. Firebase UID별로 구분하며, 일정 전체 저장과 중복 요청 방지를 트랜잭션으로 처리합니다.

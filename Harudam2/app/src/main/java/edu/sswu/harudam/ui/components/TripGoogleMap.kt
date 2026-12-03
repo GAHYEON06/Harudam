@@ -53,6 +53,7 @@ import edu.sswu.harudam.util.MapLocationResolver
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
+import androidx.compose.ui.platform.LocalInspectionMode
 
 private val MapIvory = Color(0xFFFBF9F4)
 private val MapBrown = Color(0xFF554239)
@@ -64,8 +65,24 @@ fun TripGoogleMap(
     places: List<TravelPlace>,
     selectedPlaceId: String? = null,
     onPlaceSelected: (String) -> Unit = {},
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    // ResultScreen에서만 하단 외부 링크 버튼을 숨깁니다. 다른 화면은 기존 동작을 유지합니다.
+    showExternalButtons: Boolean = true
 ) {
+    if (LocalInspectionMode.current) {
+        Box(
+            modifier = modifier
+                .clip(RoundedCornerShape(10.dp))
+                .background(MapIvory),
+            contentAlignment = Alignment.Center
+        ) {
+            Text(
+                text = "지도 미리보기\n실제 지도는 앱 실행 시 표시됩니다",
+                color = MapBrown
+            )
+        }
+        return
+    }
     val context = LocalContext.current
     val externalPlace = places.firstOrNull { it.id == selectedPlaceId } ?: places.firstOrNull()
 
@@ -91,7 +108,7 @@ fun TripGoogleMap(
             setOnTouchListener { view, event ->
                 view.parent?.requestDisallowInterceptTouchEvent(
                     event.actionMasked != android.view.MotionEvent.ACTION_UP &&
-                        event.actionMasked != android.view.MotionEvent.ACTION_CANCEL)
+                            event.actionMasked != android.view.MotionEvent.ACTION_CANCEL)
                 false
             }
         }
@@ -180,8 +197,10 @@ fun TripGoogleMap(
                         }
                     }.padding(horizontal = 8.dp, vertical = 4.dp))
             }
-            (places.firstOrNull { it.id == selected } ?: externalPlace)?.let { place ->
-                ExternalMapButtons(place, locations[place.id])
+            if (showExternalButtons) {
+                (places.firstOrNull { it.id == selected } ?: externalPlace)?.let { place ->
+                    ExternalMapButtons(place, locations[place.id])
+                }
             }
         }
         val message = when {

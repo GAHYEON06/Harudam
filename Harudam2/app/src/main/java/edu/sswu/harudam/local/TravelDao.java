@@ -9,6 +9,12 @@ import java.util.List;
 
 @Dao
 public interface TravelDao {
+    @Query("SELECT * FROM daily_memos WHERE tripId = :tripId ORDER BY date")
+    List<DailyMemoEntity> listMemos(String tripId);
+
+    @Insert(onConflict = androidx.room.OnConflictStrategy.REPLACE)
+    void saveMemo(DailyMemoEntity memo);
+
     @Query("SELECT * FROM trips WHERE ownerId = :ownerId ORDER BY startDate DESC, createdAt DESC, id")
     List<TripEntity> listTrips(String ownerId);
 

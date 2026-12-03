@@ -1,9 +1,6 @@
-
 package edu.sswu.harudam.ui.screens
 
-import android.app.DatePickerDialog
 import android.content.Context
-import android.content.ClipboardManager
 import android.content.Intent
 import android.net.Uri
 import androidx.compose.foundation.Canvas
@@ -26,6 +23,9 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.IconButton
@@ -41,8 +41,6 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.style.TextOverflow
-import androidx.compose.foundation.text.KeyboardOptions
-import androidx.compose.ui.text.input.KeyboardType
 import edu.sswu.harudam.util.PlaceLinkInput
 import edu.sswu.harudam.util.WebLinkInput
 import androidx.compose.ui.text.font.FontWeight
@@ -55,6 +53,8 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import kotlinx.coroutines.launch
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
@@ -70,9 +70,9 @@ import org.json.JSONArray
 import org.json.JSONObject
 import edu.sswu.harudam.model.PlaceDraft
 import edu.sswu.harudam.model.PlaceImportResult
-import edu.sswu.harudam.model.TripDraft
 import edu.sswu.harudam.ui.components.TripGoogleMap
 import edu.sswu.harudam.util.asMapTravelPlace
+import edu.sswu.harudam.model.TripDraft
 
 private val CreateMint = Color(0xFFA0E8CB)
 private val CreateMintLight = Color(0xFFC7F9E5)
@@ -142,6 +142,7 @@ fun TripInfoInputScreen(
     onImportConsumed: () -> Unit = {},
     sharedLink: String? = null,
     onSharedLinkConsumed: () -> Unit = {},
+    onSearchPlaces: ((String, (List<PlaceDraft>, String?) -> Unit) -> Unit)? = null,
 ) {
     val createRequestId = rememberSaveable { UUID.randomUUID().toString() }
     var submittedDraftJson by rememberSaveable { mutableStateOf<String?>(null) }
@@ -149,6 +150,7 @@ fun TripInfoInputScreen(
         submittedDraftJson?.let(::savedTripDraft)
     }
     val editable = !isLoading && submittedDraft == null
+    var showDateSheet by rememberSaveable { mutableStateOf(false) }
     var showManualEntry by rememberSaveable { mutableStateOf(false) }
     var manualName by rememberSaveable { mutableStateOf("") }
     var manualAddress by rememberSaveable { mutableStateOf("") }
@@ -160,6 +162,14 @@ fun TripInfoInputScreen(
     var startDateMillis by rememberSaveable { mutableStateOf<Long?>(null) }
     var endDateMillis by rememberSaveable { mutableStateOf<Long?>(null) }
     var placeListUrl by rememberSaveable { mutableStateOf("") }
+    var searchQuery by rememberSaveable { mutableStateOf("") }
+    val searchResults = rememberSaveable(saver = ImportedPlacesSaver) {
+        mutableStateListOf<PlaceDraft>()
+    }
+    var searchMessage by rememberSaveable { mutableStateOf<String?>(null) }
+    var searching by remember { mutableStateOf(false) }
+    var searchGeneration by remember { mutableStateOf(0) }
+    val mockSearch = onSearchPlaces == null
     val importedPlaces = rememberSaveable(saver = ImportedPlacesSaver) {
         mutableStateListOf<ImportedPlaceUi>()
     }
@@ -175,7 +185,7 @@ fun TripInfoInputScreen(
             if (url != null) {
                 placeListUrl = url
                 manualSourceUrl = url
-                placeUrlMessage = "공유 링크를 입력했어요. 추가를 눌러 정보를 확인해 주세요."
+                placeUrlMessage = "공유 링크를 받았어요. 공유 링크 추가를 눌러 주세요."
                 isPlaceUrlError = false
             } else {
                 placeUrlMessage = "공유 내용에서 사용할 수 있는 웹 URL을 찾지 못했어요."
@@ -205,7 +215,7 @@ fun TripInfoInputScreen(
                 importWarning = null
                 val candidate = result.places.firstOrNull()
                 val duplicate = candidate != null && candidate.sourceUrl.isNotBlank() &&
-                    importedPlaces.any { it.sourceUrl == candidate.sourceUrl }
+                        importedPlaces.any { it.sourceUrl == candidate.sourceUrl }
                 if (candidate == null || duplicate) {
                     placeUrlMessage = if (duplicate) "이미 추가된 장소예요." else "확인할 장소가 없어요."
                 } else {
@@ -229,7 +239,7 @@ fun TripInfoInputScreen(
             startDateMillis != null &&
             endDateMillis != null
     val canConfirmPlaces = !isLoading && (submittedDraft != null ||
-        (tripInfoComplete && importedPlaces.isNotEmpty()))
+            (tripInfoComplete && importedPlaces.isNotEmpty()))
 
     Surface(modifier = Modifier.fillMaxSize(), color = CreateIvory) {
         Column(
@@ -250,64 +260,62 @@ fun TripInfoInputScreen(
                     onTripNameChange = { if (editable) tripName = it.take(60) },
                     startDateMillis = startDateMillis,
                     endDateMillis = endDateMillis,
-                    onStartDateSelected = { selectedDate ->
+                    onDateFieldClick = { if (editable) showDateSheet = true },
+                    searchQuery = searchQuery,
+                    onSearchQueryChange = { value ->
                         if (editable) {
-                            startDateMillis = selectedDate
-                            if (endDateMillis != null && endDateMillis!! < selectedDate) {
-                                endDateMillis = null
-                            }
+                            searchQuery = value.take(100)
+                            searchGeneration++
+                            searching = false
+                            searchResults.clear()
+                            searchMessage = null
                         }
                     },
-                    onEndDateSelected = { if (editable) endDateMillis = it },
-                    placeListUrl = placeListUrl,
-                    onPlaceListUrlChange = {
-                        if (editable) {
-                            placeListUrl = it
-                            placeUrlMessage = null
-                        }
-                    },
-                    onAddUrlClick = { sharedText ->
-                        if (editable) {
-                            val url = WebLinkInput.extract(sharedText)
-                            if (url != null) {
-                                placeListUrl = url
-                                manualSourceUrl = url
-                                placeUrlMessage = if (isWebsiteLink(url)) "사이트 정보를 가져오는 중이에요." else "장소 정보를 가져오는 중이에요."
-                                isPlaceUrlError = false
-                                onAddUrlClick(url) { _, _ -> }
+                    onSearchClick = {
+                        val query = searchQuery.trim()
+                        if (editable && tripInfoComplete && query.length >= 2 && !searching) {
+                            val search = onSearchPlaces
+                            if (search == null) {
+                                searchMessage = "장소 검색을 사용할 수 없어요. 잠시 후 다시 시도해 주세요."
                             } else {
-                                placeUrlMessage = "상호명이나 주소 대신 http 또는 https로 시작하는 링크 URL을 입력해 주세요."
-                                isPlaceUrlError = true
+                                val token = ++searchGeneration
+                                searching = true
+                                searchResults.clear()
+                                searchMessage = null
+                                search(query) { results, error ->
+                                    if (token == searchGeneration) {
+                                        searching = false
+                                        searchResults.clear()
+                                        searchResults.addAll(results)
+                                        searchMessage = error ?: if (results.isEmpty())
+                                            "검색 결과가 없어요. 지역명과 장소명을 함께 입력해 주세요."
+                                        else "검색 결과에서 장소를 선택해 주세요. © OpenStreetMap contributors · Photon"
+                                    }
+                                }
                             }
+                        } else if (query.length < 2) {
+                            searchMessage = "검색어를 2자 이상 입력해 주세요."
                         }
                     },
-                    onPasteClick = { pasted ->
-                        if (editable) {
-                            val url = WebLinkInput.extract(pasted)
-                            if (url != null) {
-                                placeListUrl = url
-                                manualSourceUrl = url
-                                placeUrlMessage = "공유 링크 URL을 붙여넣었어요. 추가를 눌러 확인해 주세요."
-                                isPlaceUrlError = false
-                            } else {
-                                placeUrlMessage = "클립보드에 사용할 수 있는 웹 URL이 없어요. 사이트나 지도 앱의 공유 링크를 복사해 주세요."
-                                isPlaceUrlError = true
-                            }
+                    searchResults = searchResults,
+                    selectedPlaces = importedPlaces,
+                    searching = searching,
+                    mockSearch = mockSearch,
+                    searchMessage = searchMessage,
+                    onSelectPlace = { place ->
+                        if (editable && importedPlaces.size < 100 && importedPlaces.none { sameSearchPlace(it, place) }) {
+                            importedPlaces.add(place)
                         }
                     },
-                    onManualEntryClick = {
-                        if (editable) {
-                            importWarning = null
-                            val link = WebLinkInput.extract(placeListUrl).orEmpty()
-                            val candidate = if (manualSourceUrl == link) {
-                                reviewPlaceJson?.let { JSONObject(it).savedPlace() }
-                            } else null
-                            manualName = candidate?.name.orEmpty()
-                            manualAddress = candidate?.address.orEmpty()
-                            manualSourceUrl = link
-                            reviewPlaceJson = candidate?.savedJson()?.toString()
-                            editingPlaceId = null
-                            showManualEntry = true
+                    sharedUrl = placeListUrl,
+                    onSharedUrlClick = {
+                        if (editable && placeListUrl.isNotBlank()) {
+                            val url = placeListUrl
+                            placeListUrl = ""
+                            manualSourceUrl = url
+                            placeUrlMessage = "공유 링크 정보를 가져오는 중이에요."
+                            isPlaceUrlError = false
+                            onAddUrlClick(url) { _, _ -> }
                         }
                     },
                     placeUrlMessage = placeUrlMessage,
@@ -316,7 +324,8 @@ fun TripInfoInputScreen(
                     editable = editable,
                 )
                 Spacer(Modifier.height(18.dp))
-                CreateTripMap(places = importedPlaces)
+                TripGoogleMap(places = importedPlaces.map { it.asMapTravelPlace() },
+                    modifier = Modifier.fillMaxWidth().height(160.dp))
                 Spacer(Modifier.height(14.dp))
                 Text(
                     text = "여행 장소 ${importedPlaces.size}",
@@ -379,10 +388,10 @@ fun TripInfoInputScreen(
                                     val start = startDateMillis
                                     val end = endDateMillis
                                     if (submittedDraft == null && (
-                                            start == null || end == null || end < start ||
-                                                end - start > 365L * 24 * 60 * 60 * 1000 ||
-                                                importedPlaces.size > 100
-                                        )) {
+                                                start == null || end == null || end < start ||
+                                                        end - start > 365L * 24 * 60 * 60 * 1000 ||
+                                                        importedPlaces.size > 100
+                                                )) {
                                         placeUrlMessage = "여행 기간은 최대 366일, 장소는 최대 100개예요."
                                         isPlaceUrlError = true
                                     } else {
@@ -490,7 +499,7 @@ fun TripInfoInputScreen(
                             )).copy(
                                 name = manualName.trim(),
                                 address = if (reviewingWebsite) "" else manualAddress.trim(),
-                                category = "OTHER",
+                                category = if (reviewingWebsite) "OTHER" else original?.category ?: "OTHER",
                                 latitude = if (reviewingWebsite) null else original?.latitude,
                                 longitude = if (reviewingWebsite) null else original?.longitude,
                                 sourceUrl = manualSourceUrl
@@ -544,6 +553,223 @@ fun TripInfoInputScreen(
             }
         }
     }
+
+    if (showDateSheet && editable) {
+        TripDateRangeSheet(
+            initialStart = startDateMillis,
+            initialEnd = endDateMillis,
+            onDismiss = { showDateSheet = false },
+            onConfirm = { start, end ->
+                startDateMillis = start
+                endDateMillis = end
+                showDateSheet = false
+            },
+        )
+    }
+}
+
+
+/** Custom calendar bottom sheet. Does not modify place search or map behavior. */
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun TripDateRangeSheet(
+    initialStart: Long?,
+    initialEnd: Long?,
+    onDismiss: () -> Unit,
+    onConfirm: (Long, Long) -> Unit,
+) {
+    val brown = Color(0xFF58473D)
+    val selectedRangeColor = Color(0xFFF1EAE2)
+    val dateFormatter = remember { SimpleDateFormat("M월 d일 (E)", Locale.KOREA) }
+    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+    var start by rememberSaveable { mutableStateOf(initialStart) }
+    var end by rememberSaveable { mutableStateOf(initialEnd) }
+    var monthOffset by rememberSaveable { mutableStateOf(0) }
+
+    val calendarMonth = remember(initialStart, monthOffset) {
+        Calendar.getInstance().apply {
+            timeInMillis = initialStart ?: System.currentTimeMillis()
+            set(Calendar.DAY_OF_MONTH, 1)
+            set(Calendar.HOUR_OF_DAY, 0)
+            set(Calendar.MINUTE, 0)
+            set(Calendar.SECOND, 0)
+            set(Calendar.MILLISECOND, 0)
+            add(Calendar.MONTH, monthOffset)
+        }
+    }
+    val firstDayOffset = calendarMonth.get(Calendar.DAY_OF_WEEK) - Calendar.SUNDAY
+    val numberOfDays = calendarMonth.getActualMaximum(Calendar.DAY_OF_MONTH)
+    val nights = if (start != null && end != null) {
+        // DATE values are compared at local noon to avoid DST at midnight.
+        val from = Calendar.getInstance().apply {
+            timeInMillis = start!!
+            set(Calendar.HOUR_OF_DAY, 12)
+        }
+        val to = Calendar.getInstance().apply {
+            timeInMillis = end!!
+            set(Calendar.HOUR_OF_DAY, 12)
+        }
+        ((to.timeInMillis - from.timeInMillis) / 86_400_000L).toInt()
+    } else null
+    val validRange = nights != null && nights in 0..365
+
+    ModalBottomSheet(
+        onDismissRequest = onDismiss,
+        sheetState = sheetState,
+        containerColor = CreateIvory,
+        scrimColor = Color.Black.copy(alpha = 0.36f),
+        shape = RoundedCornerShape(topStart = 20.dp, topEnd = 20.dp),
+        dragHandle = {
+            Box(
+                modifier = Modifier
+                    .padding(top = 12.dp, bottom = 16.dp)
+                    .width(36.dp)
+                    .height(4.dp)
+                    .background(Color(0xFFD5D5D5), RoundedCornerShape(3.dp))
+            )
+        }
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .verticalScroll(rememberScrollState())
+                .padding(horizontal = 20.dp)
+                .padding(bottom = 24.dp)
+        ) {
+            Text("여행 날짜", fontSize = 14.sp, fontWeight = FontWeight.SemiBold, color = brown)
+            Spacer(Modifier.height(16.dp))
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(16.dp)
+            ) {
+                listOf("Leave" to start, "Arrive" to end).forEach { (label, dateMillis) ->
+                    Surface(
+                        modifier = Modifier.weight(1f).height(50.dp),
+                        color = Color.White,
+                        shape = RoundedCornerShape(8.dp),
+                        border = androidx.compose.foundation.BorderStroke(1.dp, CreateBorder)
+                    ) {
+                        Column(modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp)) {
+                            Text(label, fontSize = 9.sp, color = CreateSubtext)
+                            Text(
+                                dateMillis?.let { dateFormatter.format(Date(it)) } ?: "날짜 선택",
+                                fontSize = 12.sp,
+                                color = brown,
+                                fontWeight = FontWeight.SemiBold
+                            )
+                        }
+                    }
+                }
+            }
+            Spacer(Modifier.height(12.dp))
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween
+            ) {
+                TextButton(onClick = { monthOffset -= 1 }) {
+                    Text("‹", color = brown, fontSize = 25.sp)
+                }
+                Text(
+                    "${calendarMonth.get(Calendar.YEAR)}년 ${calendarMonth.get(Calendar.MONTH) + 1}월",
+                    fontSize = 16.sp,
+                    fontWeight = FontWeight.Bold,
+                    color = brown
+                )
+                TextButton(onClick = { monthOffset += 1 }) {
+                    Text("›", color = brown, fontSize = 25.sp)
+                }
+            }
+            Row(modifier = Modifier.fillMaxWidth()) {
+                listOf("일", "월", "화", "수", "목", "금", "토").forEachIndexed { index, title ->
+                    Box(
+                        modifier = Modifier.weight(1f).height(28.dp),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Text(
+                            title,
+                            fontSize = 11.sp,
+                            color = if (index == 0) Color(0xFFC77D7D) else CreateSubtext
+                        )
+                    }
+                }
+            }
+            repeat((firstDayOffset + numberOfDays + 6) / 7) { week ->
+                Row(modifier = Modifier.fillMaxWidth()) {
+                    repeat(7) { weekday ->
+                        val day = week * 7 + weekday - firstDayOffset + 1
+                        if (day !in 1..numberOfDays) {
+                            Spacer(Modifier.weight(1f).height(42.dp))
+                        } else {
+                            val dayMillis = Calendar.getInstance().apply {
+                                set(calendarMonth.get(Calendar.YEAR), calendarMonth.get(Calendar.MONTH), day, 0, 0, 0)
+                                set(Calendar.MILLISECOND, 0)
+                            }.timeInMillis
+                            val endpoint = dayMillis == start || dayMillis == end
+                            val withinRange = start != null && end != null &&
+                                    dayMillis > start!! && dayMillis < end!!
+                            Box(
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .height(42.dp)
+                                    .background(
+                                        if (withinRange) selectedRangeColor else Color.Transparent,
+                                        RoundedCornerShape(4.dp)
+                                    )
+                                    .clickable {
+                                        if (start == null || end != null || dayMillis < start!!) {
+                                            start = dayMillis
+                                            end = null
+                                        } else {
+                                            end = dayMillis
+                                        }
+                                    },
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Box(
+                                    modifier = Modifier
+                                        .size(35.dp)
+                                        .background(
+                                            if (endpoint) brown else Color.Transparent,
+                                            CircleShape
+                                        ),
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    Text(
+                                        day.toString(),
+                                        fontSize = 13.sp,
+                                        color = if (endpoint) Color.White else brown,
+                                        fontWeight = if (endpoint) FontWeight.Bold else FontWeight.Normal
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+            Spacer(Modifier.height(16.dp))
+            Surface(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(48.dp)
+                    .clickable(enabled = validRange) {
+                        onConfirm(start!!, end!!)
+                    },
+                color = if (validRange) Color(0xFFA0E8CB) else Color(0xFFC7F9E5),
+                shape = RoundedCornerShape(8.dp)
+            ) {
+                Box(contentAlignment = Alignment.Center) {
+                    Text(
+                        if (validRange) "${nights}박 ${nights!! + 1}일로 떠나기"
+                        else "출발일과 도착일 선택",
+                        color = Color.Black,
+                        fontSize = 14.sp,
+                        fontWeight = FontWeight.SemiBold
+                    )
+                }
+            }
+        }
+    }
 }
 
 @Composable
@@ -584,13 +810,18 @@ private fun CreateTripForm(
     onTripNameChange: (String) -> Unit,
     startDateMillis: Long?,
     endDateMillis: Long?,
-    onStartDateSelected: (Long) -> Unit,
-    onEndDateSelected: (Long) -> Unit,
-    placeListUrl: String,
-    onPlaceListUrlChange: (String) -> Unit,
-    onAddUrlClick: (String) -> Unit,
-    onPasteClick: (String) -> Unit,
-    onManualEntryClick: () -> Unit,
+    onDateFieldClick: () -> Unit,
+    searchQuery: String,
+    onSearchQueryChange: (String) -> Unit,
+    onSearchClick: () -> Unit,
+    searchResults: List<PlaceDraft>,
+    selectedPlaces: List<PlaceDraft>,
+    searching: Boolean,
+    mockSearch: Boolean,
+    searchMessage: String?,
+    onSelectPlace: (PlaceDraft) -> Unit,
+    sharedUrl: String,
+    onSharedUrlClick: () -> Unit,
     placeUrlMessage: String?,
     isPlaceUrlError: Boolean,
     placesEnabled: Boolean,
@@ -645,23 +876,7 @@ private fun CreateTripForm(
                     placeholder = "시작 날짜",
                     enabled = editable,
                     modifier = Modifier.width(114.dp),
-                    onClick = {
-                        val initial = startDateMillis?.let { Calendar.getInstance().apply { timeInMillis = it } }
-                            ?: Calendar.getInstance()
-                        DatePickerDialog(
-                            context,
-                            { _, year, month, day ->
-                                val selected = Calendar.getInstance().apply {
-                                    set(year, month, day, 0, 0, 0)
-                                    set(Calendar.MILLISECOND, 0)
-                                }
-                                onStartDateSelected(selected.timeInMillis)
-                            },
-                            initial.get(Calendar.YEAR),
-                            initial.get(Calendar.MONTH),
-                            initial.get(Calendar.DAY_OF_MONTH),
-                        ).show()
-                    },
+                    onClick = onDateFieldClick,
                 )
                 Text("~", color = CreateText, fontSize = 15.sp)
                 DateInputField(
@@ -669,25 +884,7 @@ private fun CreateTripForm(
                     placeholder = "종료 날짜",
                     enabled = editable,
                     modifier = Modifier.width(118.dp),
-                    onClick = {
-                        val initialMillis = endDateMillis ?: startDateMillis ?: System.currentTimeMillis()
-                        val initial = Calendar.getInstance().apply { timeInMillis = initialMillis }
-                        DatePickerDialog(
-                            context,
-                            { _, year, month, day ->
-                                val selected = Calendar.getInstance().apply {
-                                    set(year, month, day, 0, 0, 0)
-                                    set(Calendar.MILLISECOND, 0)
-                                }
-                                onEndDateSelected(selected.timeInMillis)
-                            },
-                            initial.get(Calendar.YEAR),
-                            initial.get(Calendar.MONTH),
-                            initial.get(Calendar.DAY_OF_MONTH),
-                        ).apply {
-                            startDateMillis?.let { datePicker.minDate = it }
-                        }.show()
-                    },
+                    onClick = onDateFieldClick,
                 )
             }
 
@@ -701,7 +898,7 @@ private fun CreateTripForm(
             }
 
             Spacer(Modifier.height(8.dp))
-            FormLabel("장소·사이트 링크 URL", modifier = Modifier.padding(start = 2.dp))
+            FormLabel("여행 장소 검색", modifier = Modifier.padding(start = 2.dp))
             Spacer(Modifier.height(4.dp))
             Row(
                 modifier = Modifier.fillMaxWidth(),
@@ -709,18 +906,8 @@ private fun CreateTripForm(
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 OutlinedTextField(
-                    value = placeListUrl,
-                    onValueChange = onPlaceListUrlChange,
-                    keyboardOptions = KeyboardOptions(
-                        keyboardType = KeyboardType.Uri,
-                        autoCorrectEnabled = false
-                    ),
-                    trailingIcon = {
-                        TextButton(
-                            enabled = placesEnabled,
-                            onClick = { onPasteClick(readPlaceClipboard(context)) }
-                        ) { Text("붙여넣기", fontSize = 10.sp) }
-                    },
+                    value = searchQuery,
+                    onValueChange = onSearchQueryChange,
                     enabled = placesEnabled,
                     modifier = Modifier
                         .weight(1f)
@@ -729,7 +916,7 @@ private fun CreateTripForm(
                     placeholder = {
                         Text(
                             text = if (placesEnabled) {
-                                "https:// 공유 링크"
+                                "지역·장소 이름으로 검색"
                             } else {
                                 "여행 이름과 날짜를 먼저 입력"
                             },
@@ -756,34 +943,59 @@ private fun CreateTripForm(
                     ),
                 )
 
-                val canAddUrl = placesEnabled && placeListUrl.isNotBlank()
+                val canSearch = placesEnabled && searchQuery.trim().length >= 2 && !searching
                 Surface(
                     modifier = Modifier
                         .size(width = 58.dp, height = 52.dp)
                         .clickable(
-                            enabled = canAddUrl,
-                            onClick = { onAddUrlClick(placeListUrl.trim()) },
+                            enabled = canSearch,
+                            onClick = onSearchClick,
                         ),
-                    color = if (canAddUrl) CreateMintLight else Color(0xFFE7E3DC),
+                    color = if (canSearch) CreateMintLight else Color(0xFFE7E3DC),
                     shape = RoundedCornerShape(9.dp),
                 ) {
                     Box(contentAlignment = Alignment.Center) {
                         Text(
-                            text = "추가",
-                            color = if (canAddUrl) CreateText else CreateSubtext,
+                            text = if (searching) "검색 중" else "검색",
+                            color = if (canSearch) CreateText else CreateSubtext,
                             fontSize = 14.sp,
                             fontWeight = FontWeight.SemiBold,
                         )
                     }
                 }
             }
-            Text(
-                "지도·웹사이트에서 공유 → 링크 복사 (http/https)",
-                color = CreateSubtext, fontSize = 10.sp,
-                modifier = Modifier.padding(top = 4.dp)
-            )
-            if (editable) {
-                TextButton(onClick = onManualEntryClick) { Text("직접 입력", fontSize = 12.sp) }
+            if (mockSearch) {
+                Text("검색 서비스를 연결하지 못했어요", color = CreateSubtext,
+                    fontSize = 10.sp, modifier = Modifier.padding(top = 5.dp))
+            }
+            if (searchResults.isNotEmpty()) {
+                Spacer(Modifier.height(8.dp))
+                Surface(
+                    modifier = Modifier.fillMaxWidth(),
+                    color = Color.White,
+                    shape = RoundedCornerShape(10.dp),
+                    border = androidx.compose.foundation.BorderStroke(1.dp, CreateBorder)
+                ) {
+                    Column(Modifier.heightIn(max = 240.dp).verticalScroll(rememberScrollState())) {
+                        searchResults.forEachIndexed { index, place ->
+                            val added = selectedPlaces.any { sameSearchPlace(it, place) }
+                            SearchPlaceRow(place, added, placesEnabled && selectedPlaces.size < 100) {
+                                onSelectPlace(place)
+                            }
+                            if (index != searchResults.lastIndex) {
+                                Box(Modifier.fillMaxWidth().padding(horizontal = 10.dp).height(1.dp).background(CreateBorder))
+                            }
+                        }
+                    }
+                }
+            }
+            searchMessage?.let { message ->
+                Text(message, color = CreateSubtext, fontSize = 11.sp, modifier = Modifier.padding(top = 5.dp))
+            }
+            if (sharedUrl.isNotBlank()) {
+                TextButton(onClick = onSharedUrlClick, enabled = placesEnabled) {
+                    Text("공유 링크 추가", fontSize = 12.sp)
+                }
             }
             placeUrlMessage?.let { message ->
                 Spacer(Modifier.height(5.dp))
@@ -793,6 +1005,36 @@ private fun CreateTripForm(
                     fontSize = 11.sp,
                 )
             }
+        }
+    }
+}
+
+private fun sameSearchPlace(first: PlaceDraft, second: PlaceDraft): Boolean =
+    first.id == second.id ||
+            (first.sourceUrl.isNotBlank() && first.sourceUrl == second.sourceUrl) ||
+            (first.name == second.name && first.address.isNotBlank() && first.address == second.address)
+
+@Composable
+private fun SearchPlaceRow(
+    place: PlaceDraft,
+    added: Boolean,
+    enabled: Boolean,
+    onAdd: () -> Unit
+) {
+    Row(
+        modifier = Modifier.fillMaxWidth().padding(horizontal = 10.dp, vertical = 7.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Text("⌖", color = Color(0xFF4A8C76), fontSize = 19.sp)
+        Column(Modifier.padding(start = 8.dp).weight(1f)) {
+            Text(place.name, color = CreateText, fontSize = 14.sp,
+                fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Text(place.address.ifBlank { "주소 정보 없음" }, color = CreateSubtext,
+                fontSize = 11.sp, maxLines = 2, overflow = TextOverflow.Ellipsis)
+        }
+        TextButton(onClick = onAdd, enabled = enabled && !added) {
+            Text(if (added) "✓" else "+", fontSize = 20.sp,
+                color = if (added) CreateSubtext else Color(0xFF4A8C76))
         }
     }
 }
@@ -830,25 +1072,6 @@ private fun DateInputField(
 }
 
 @Composable
-private fun CreateTripMap(places: List<ImportedPlaceUi>) {
-    var selectedPlaceId by rememberSaveable { mutableStateOf<String?>(null) }
-    Surface(
-        modifier = Modifier.fillMaxWidth().height(160.dp),
-        color = CreateIvory,
-        shape = RoundedCornerShape(10.dp),
-        border = androidx.compose.foundation.BorderStroke(1.dp, CreateBorder)
-    ) {
-        TripGoogleMap(
-            places = places.map { it.asMapTravelPlace() },
-            selectedPlaceId = selectedPlaceId,
-            onPlaceSelected = { selectedPlaceId = it },
-            modifier = Modifier.fillMaxSize()
-        )
-    }
-}
-
-
-@Composable
 private fun ImportedPlaceRow(
     place: ImportedPlaceUi,
     onDeleteClick: () -> Unit,
@@ -856,7 +1079,7 @@ private fun ImportedPlaceRow(
     enabled: Boolean = true,
 ) {
     val context = LocalContext.current
-    val website = isWebsiteLink(place.sourceUrl)
+    val website = isWebsiteLink(place.sourceUrl) && place.latitude == null && place.longitude == null
     Surface(
         modifier = Modifier.fillMaxWidth().heightIn(min = 88.dp),
         color = Color.White,
@@ -896,19 +1119,6 @@ private fun isWebsiteLink(url: String): Boolean =
 
 private fun linkDomain(url: String): String =
     Uri.parse(url).host.orEmpty()
-
-/** Clipboard is read only from the user's explicit paste action. Nothing is launched from a shared Intent. */
-private fun readPlaceClipboard(context: Context): String {
-    val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
-    val clip = clipboard.primaryClip ?: return ""
-    return (0 until clip.itemCount).flatMap { index ->
-        val item = clip.getItemAt(index)
-        listOfNotNull(
-            item.text?.toString(), item.htmlText, item.uri?.toString(),
-            item.intent?.dataString, item.intent?.toUri(Intent.URI_INTENT_SCHEME)
-        )
-    }.firstNotNullOfOrNull { WebLinkInput.extract(it) }.orEmpty()
-}
 
 private fun openPlaceLink(context: Context, url: String) {
     val supported = WebLinkInput.normalize(url) ?: return
@@ -959,8 +1169,6 @@ private fun PlaceDeleteIcon(modifier: Modifier = Modifier) {
         )
     }
 }
-
-
 
 @Preview(showBackground = true, widthDp = 360, heightDp = 800)
 @Composable

@@ -343,6 +343,7 @@ fun AppNavGraph(sharedLink: String? = null, onSharedLinkConsumed: () -> Unit = {
                 onAddUrlClick = { url, _ -> travel.parsePlaces(url) { _, _ -> } },
                 importResult = travel.importResult,
                 onImportConsumed = travel::consumeImportResult,
+                onSearchPlaces = travel::searchPlaces,
                 onConfirmPlacesClick = { draft ->
                     travel.createTrip(draft) {
                         selectedTripId = travel.trip?.id
@@ -395,6 +396,7 @@ fun AppNavGraph(sharedLink: String? = null, onSharedLinkConsumed: () -> Unit = {
             } else {
                 ResultScreen(
                     trip = selected,
+                    onSaveMemo = travel::saveDailyMemo,
                     onBackClick = { navController.popBackStack(Routes.HOME, false) }
                 )
             }

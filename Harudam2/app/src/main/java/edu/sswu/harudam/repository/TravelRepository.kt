@@ -19,6 +19,7 @@ class TravelRepository(
     private val auth: FirebaseAuth = FirebaseAuth.getInstance(),
     private val store: LocalTravelStore = HarudamApplication.instance.travelStore
 ) {
+    private val searchService = edu.sswu.harudam.util.PlaceSearchService()
     private var sessionGeneration = 0L
     private val subscriptions = mutableSetOf<Job>()
     fun clearSession() {
@@ -46,7 +47,25 @@ class TravelRepository(
         job.invokeOnCompletion { subscriptions.remove(job) }
         return TripSubscription { job.cancel(); subscriptions.remove(job) }
     }
-    suspend fun getTrip(id: String): TravelTrip = withOwner { store.getTrip(it, id) }
+    suspend fun getTrip(id: String): TravelTrip = withOwner { owner ->
+        val loaded = store.getTrip(owner, id)
+        val preferences = HarudamApplication.instance.getSharedPreferences("harudam_daily_memos", android.content.Context.MODE_PRIVATE)
+        val legacy = loaded.dates.mapNotNull { date ->
+            val key = "daily_note:${id.length}:$id:$date"
+            preferences.getString(key, null)?.let { date to it }
+        }.toMap()
+        if (legacy.isNotEmpty()) {
+            store.importLegacyMemos(owner, id, legacy)
+            // DB commit precedes removal; a retry never overwrites an existing DB memo.
+            preferences.edit().also { editor ->
+                legacy.keys.forEach { editor.remove("daily_note:${id.length}:$id:$it") }
+            }.apply()
+            store.getTrip(owner, id)
+        } else loaded
+    }
+    suspend fun searchPlaces(query: String): List<PlaceDraft> = withOwner { searchService.search(query) }
+    suspend fun saveDailyMemo(trip: TravelTrip, date: String, text: String): Unit =
+        withOwner { store.saveDailyMemo(it, trip, date, text) }
     suspend fun createTrip(draft: TripDraft): String = withOwner { store.createTrip(it, draft) }
     suspend fun deleteTrip(trip: TravelTrip): Unit = withOwner { store.deleteTrip(it, trip) }
     suspend fun saveSchedule(trip: TravelTrip, schedules: Map<String, List<String>>): Unit =

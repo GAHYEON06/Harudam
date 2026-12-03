@@ -22,6 +22,7 @@ class TravelViewModel : ViewModel() {
     private var requestJob: Job? = null
     private var generation = 0L
     private var registration: TripSubscription? = null
+    private var searchJob: Job? = null
     var trips by mutableStateOf<List<TravelTrip>>(emptyList())
         private set
     var trip by mutableStateOf<TravelTrip?>(null)
@@ -44,6 +45,7 @@ class TravelViewModel : ViewModel() {
     fun stopWatching() { registration?.remove(); registration = null }
     fun clear() {
         generation += 1
+        searchJob?.cancel()
         requestJob?.cancel()
         requestJob = null
         busy = false
@@ -74,6 +76,25 @@ class TravelViewModel : ViewModel() {
     fun saveSchedule(schedules: Map<String, List<String>>, onSuccess: () -> Unit) = launchRequest {
         val current = checkNotNull(trip) { "먼저 여행을 선택해 주세요." }
         repository.saveSchedule(current, schedules)
+        trip = repository.getTrip(current.id)
+        onSuccess()
+    }
+    fun searchPlaces(query: String, complete: (List<PlaceDraft>, String?) -> Unit) {
+        searchJob?.cancel()
+        val startedGeneration = generation
+        searchJob = viewModelScope.launch {
+            try {
+                val results = repository.searchPlaces(query)
+                if (startedGeneration == generation) complete(results, null)
+            } catch (cancelled: CancellationException) { throw cancelled }
+            catch (exception: Exception) {
+                if (startedGeneration == generation) complete(emptyList(), errorText(exception))
+            }
+        }
+    }
+    fun saveDailyMemo(date: String, text: String, onSuccess: () -> Unit) = launchRequest {
+        val current = checkNotNull(trip) { "먼저 여행을 선택해 주세요." }
+        repository.saveDailyMemo(current, date, text)
         trip = repository.getTrip(current.id)
         onSuccess()
     }

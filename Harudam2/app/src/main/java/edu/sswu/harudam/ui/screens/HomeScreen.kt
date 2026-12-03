@@ -11,9 +11,9 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
@@ -34,9 +34,11 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -54,7 +56,7 @@ private val HarudamWhite = Color(0xFFFFFFFF)
 private data class HomeTripUi(
     val dateText: String,
     val title: String,
-    val detail: String,
+    val placeCount: Int,
 )
 
 /** 기존 홈 디자인에 현재 계정의 여행 목록을 표시합니다. */
@@ -74,32 +76,28 @@ fun HomeScreen(
             .fillMaxSize()
             .background(HarudamIvory),
     ) {
+        // 고정 헤더: 여행 개수, 추가 버튼, 로고(로그아웃)는 스크롤되지 않습니다.
+        HomeHeader(
+            onAddTripClick = onAddTripClick,
+            onLogoClick = { showLogoutDialog = true },
+            tripCount = trips.size,
+        )
+
+        // 기존 첫 카드 위치(219 - 74 = 145dp)를 유지하고 목록만 스크롤합니다.
         Column(
             modifier = Modifier
                 .fillMaxSize()
-                .verticalScroll(rememberScrollState()),
+                .padding(top = 145.dp)
+                .verticalScroll(rememberScrollState())
+                .padding(start = 23.dp, end = 23.dp, bottom = 16.dp),
+            verticalArrangement = Arrangement.spacedBy(16.dp),
         ) {
-            HomeHeader(
-                onAddTripClick = onAddTripClick,
-                onLogoClick = { showLogoutDialog = true },
-                tripCount = trips.size,
-            )
-
-            // 헤더 아래에서 카드가 위로 겹쳐 올라오는 Figma 배치입니다.
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .offset(y = (-74).dp)
-                    .padding(horizontal = 23.dp),
-                verticalArrangement = Arrangement.spacedBy(16.dp),
-            ) {
-                trips.forEach { trip ->
-                    HomeTripCard(
-                        trip = HomeTripUi(trip.dateText, trip.title, trip.detailText),
-                        onClick = { onTripClick(trip.id) },
-                        onDeleteClick = { onDeleteTripClick(trip) },
-                    )
-                }
+            trips.forEach { trip ->
+                HomeTripCard(
+                    trip = HomeTripUi(trip.dateText, trip.title, trip.places.size),
+                    onClick = { onTripClick(trip.id) },
+                    onDeleteClick = { onDeleteTripClick(trip) },
+                )
             }
         }
 
@@ -148,7 +146,7 @@ private fun HomeHeader(
             text = "HARUDAM",
             modifier = Modifier.clickable(onClick = onLogoClick),
             color = HarudamText,
-            fontSize = 14.sp,
+            fontSize = 21.sp,
             fontWeight = FontWeight.SemiBold,
         )
         Spacer(Modifier.height(8.dp))
@@ -157,7 +155,7 @@ private fun HomeHeader(
             verticalAlignment = Alignment.CenterVertically,
         ) {
             Text(
-                text = "내 여행",
+                text = "${tripCount}개의 여행",
                 modifier = Modifier.weight(1f),
                 color = HarudamText,
                 fontSize = 25.sp,
@@ -166,13 +164,6 @@ private fun HomeHeader(
             // Figma의 원형 추가 아이콘은 UI 모양만 그립니다.
             AddTripIcon(onClick = onAddTripClick)
         }
-        Spacer(Modifier.height(3.dp))
-        Text(
-            text = "만든 여행 ${tripCount}개",
-            color = HarudamSubText,
-            fontSize = 14.sp,
-            fontWeight = FontWeight.Normal,
-        )
     }
 }
 
@@ -219,7 +210,7 @@ private fun HomeTripCard(
             Column(
                 modifier = Modifier
                     .fillMaxSize()
-                    .padding(start = 12.dp, top = 11.dp, end = 45.dp, bottom = 10.dp),
+                    .padding(start = 12.dp, top = 11.dp, end = 52.dp, bottom = 10.dp),
                 verticalArrangement = Arrangement.spacedBy(5.dp),
             ) {
                 Box(
@@ -234,18 +225,31 @@ private fun HomeTripCard(
                         fontWeight = FontWeight.Normal,
                     )
                 }
-                Text(
-                    text = trip.title,
-                    color = HarudamText,
-                    fontSize = 16.sp,
-                    fontWeight = FontWeight.SemiBold,
-                )
-                Text(
-                    text = trip.detail,
-                    color = HarudamSubText,
-                    fontSize = 12.sp,
-                    fontWeight = FontWeight.Normal,
-                )
+                // 제목의 실제 길이에 맞춰 장소 개수를 바로 옆에 배치합니다.
+                Row(
+                    modifier = Modifier.fillMaxWidth().height(40.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Text(
+                        text = trip.title,
+                        modifier = Modifier.weight(1f, fill = false),
+                        color = HarudamText,
+                        fontSize = 24.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                    Spacer(Modifier.width(12.dp))
+                    PlacePinIcon(modifier = Modifier.size(16.dp))
+                    Spacer(Modifier.width(4.dp))
+                    Text(
+                        text = "장소 ${trip.placeCount}개",
+                        color = HarudamSubText,
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.Normal,
+                        maxLines = 1,
+                    )
+                }
             }
 
             IconButton(
@@ -254,9 +258,34 @@ private fun HomeTripCard(
                     .align(Alignment.CenterEnd)
                     .padding(end = 4.dp),
             ) {
-                TrashIcon(modifier = Modifier.size(18.dp))
+                TrashIcon(modifier = Modifier.size(27.dp))
             }
         }
+    }
+}
+
+@Composable
+private fun PlacePinIcon(modifier: Modifier = Modifier) {
+    Canvas(modifier = modifier) {
+        val w = size.width
+        val h = size.height
+        val color = Color(0xFF4A8C76)
+        val stroke = 1.5.dp.toPx()
+        val path = Path().apply {
+            moveTo(w * 0.5f, h * 0.92f)
+            cubicTo(w * 0.36f, h * 0.76f, w * 0.14f, h * 0.55f, w * 0.14f, h * 0.38f)
+            cubicTo(w * 0.14f, h * 0.18f, w * 0.30f, h * 0.07f, w * 0.5f, h * 0.07f)
+            cubicTo(w * 0.70f, h * 0.07f, w * 0.86f, h * 0.18f, w * 0.86f, h * 0.38f)
+            cubicTo(w * 0.86f, h * 0.55f, w * 0.64f, h * 0.76f, w * 0.5f, h * 0.92f)
+            close()
+        }
+        drawPath(path = path, color = color, style = Stroke(width = stroke))
+        drawCircle(
+            color = color,
+            radius = size.minDimension * 0.13f,
+            center = Offset(w * 0.5f, h * 0.38f),
+            style = Stroke(width = stroke),
+        )
     }
 }
 
