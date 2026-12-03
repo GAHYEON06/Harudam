@@ -1,5 +1,6 @@
 package edu.sswu.harudam.ui.screens
 
+import android.content.Context
 
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
@@ -16,22 +17,29 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.painter.Painter
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalInspectionMode
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.foundation.clickable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
 import edu.sswu.harudam.model.TravelTrip
 import edu.sswu.harudam.model.TravelPlace
 import edu.sswu.harudam.ui.components.TripGoogleMap
@@ -56,6 +64,10 @@ private val DarkBrown = Color(0xFF594437)
 private val BorderGray = Color(0xFFE0E0E0)
 private val TextDark = Color(0xFF202520)
 private val CreatePinBorder = Color(0xFFE0E8E2)
+
+// 메모 팝업의 선택한 컬러: 흰색 + 민트 (#A0E8CB)
+private val MemoMint = Color(0xFFA0E8CB)
+private val MemoMintPale = Color(0xFFE9FAF3)
 
 
 // ========================================
@@ -87,6 +99,25 @@ fun ResultScreen(
     val dailyPlaces = placesByDay
         .getOrNull(selectedDayIndex)
         .orEmpty()
+
+    // 여행 ID + 실제 날짜별 로컬 메모. 다른 날짜·여행의 메모와 섞이지 않도록 구분합니다.
+    // Preview에서는 시스템 저장소에 접근하지 않습니다.
+    val context = LocalContext.current
+    val isPreview = LocalInspectionMode.current
+    val memoPreferences = remember(context, isPreview) {
+        if (isPreview) null else context.getSharedPreferences("harudam_daily_memos", Context.MODE_PRIVATE)
+    }
+    val currentDateKey = currentTrip.dates.getOrNull(selectedDayIndex)?.toString().orEmpty()
+    val memoStorageKey = "daily_note:${currentTrip.id.length}:${currentTrip.id}:$currentDateKey"
+    var showMemoDialog by rememberSaveable(currentTrip.id) { mutableStateOf(false) }
+    var showDiscardDialog by rememberSaveable(currentTrip.id) { mutableStateOf(false) }
+    var memoDraft by rememberSaveable(currentTrip.id, currentDateKey) { mutableStateOf("") }
+
+    val onMemoDismissRequest = {
+        val saved = memoPreferences?.getString(memoStorageKey, "").orEmpty()
+        if (memoDraft != saved) showDiscardDialog = true
+        else showMemoDialog = false
+    }
 
     Column(
         modifier = Modifier
@@ -121,7 +152,11 @@ fun ResultScreen(
                 TripScheduleHeader(
                     onBackClick = onBackClick,
                     title = currentTrip.title,
-                    period = currentTrip.dateText
+                    period = currentTrip.dateText,
+                    onMemoClick = {
+                        memoDraft = memoPreferences?.getString(memoStorageKey, "").orEmpty()
+                        showMemoDialog = true
+                    }
                 )
 
                 Spacer(modifier = Modifier.height(16.dp))
@@ -193,6 +228,46 @@ fun ResultScreen(
             }
         }
     }
+
+    if (showMemoDialog) {
+        DayMemoDialog(
+            tripTitle = currentTrip.title,
+            dayNumber = selectedDayIndex + 1,
+            dateLabel = dates[selectedDayIndex],
+            text = memoDraft,
+            onTextChange = { memoDraft = it.take(1_000) },
+            onDismissRequest = onMemoDismissRequest,
+            onSave = {
+                memoPreferences?.edit()?.let { editor ->
+                    if (memoDraft.isBlank()) editor.remove(memoStorageKey)
+                    else editor.putString(memoStorageKey, memoDraft)
+                    editor.apply()
+                }
+                showMemoDialog = false
+            }
+        )
+    }
+
+    if (showDiscardDialog) {
+        AlertDialog(
+            onDismissRequest = { showDiscardDialog = false },
+            title = { Text("작성한 메모를 버릴까요?") },
+            text = { Text("저장하지 않은 변경사항은 사라집니다.") },
+            confirmButton = {
+                TextButton(onClick = {
+                    showDiscardDialog = false
+                    showMemoDialog = false
+                }) { Text("버리기", color = DarkGreen) }
+            },
+            dismissButton = {
+                TextButton(onClick = { showDiscardDialog = false }) {
+                    Text("계속 작성", color = DarkGreen)
+                }
+            },
+            containerColor = Color.White,
+            shape = RoundedCornerShape(20.dp)
+        )
+    }
 }
 
 @Composable
@@ -252,7 +327,8 @@ private fun EmptyScheduleCard() {
 private fun TripScheduleHeader(
     onBackClick: () -> Unit,
     title: String,
-    period: String
+    period: String,
+    onMemoClick: () -> Unit
 ) {
 
     Row(
@@ -282,6 +358,19 @@ private fun TripScheduleHeader(
                 fontSize = 13.sp,
                 color = DarkGreen
             )
+        }
+
+        Spacer(modifier = Modifier.width(8.dp))
+
+        Surface(
+            modifier = Modifier.size(48.dp),
+            color = Color.White.copy(alpha = 0.95f),
+            shape = RoundedCornerShape(13.dp),
+            shadowElevation = 1.dp
+        ) {
+            IconButton(onClick = onMemoClick, modifier = Modifier.fillMaxSize()) {
+                MemoNotebookIcon(color = DarkGreen, modifier = Modifier.size(26.dp))
+            }
         }
     }
 }
@@ -596,6 +685,159 @@ private fun PlacePinIcon(color: Color) {
     }
 }
 
+
+
+// ========================================
+// 날짜별 메모 다이얼로그: 흰색 바탕 + #A0E8CB 민트 버튼
+// ========================================
+
+@Composable
+private fun DayMemoDialog(
+    tripTitle: String,
+    dayNumber: Int,
+    dateLabel: String,
+    text: String,
+    onTextChange: (String) -> Unit,
+    onDismissRequest: () -> Unit,
+    onSave: () -> Unit
+) {
+    Dialog(
+        onDismissRequest = onDismissRequest,
+        properties = DialogProperties(usePlatformDefaultWidth = false)
+    ) {
+        Surface(
+            modifier = Modifier
+                .fillMaxWidth(0.90f)
+                .imePadding(),
+            shape = RoundedCornerShape(26.dp),
+            color = Color.White,
+            shadowElevation = 12.dp
+        ) {
+            Column(
+                modifier = Modifier
+                    .padding(horizontal = 20.dp, vertical = 22.dp)
+                    .verticalScroll(rememberScrollState())
+            ) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Surface(
+                        modifier = Modifier.size(48.dp),
+                        shape = RoundedCornerShape(14.dp),
+                        color = MemoMintPale
+                    ) {
+                        Box(contentAlignment = Alignment.Center) {
+                            MemoNotebookIcon(color = DarkGreen, modifier = Modifier.size(27.dp))
+                        }
+                    }
+                    Spacer(Modifier.width(12.dp))
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = "$tripTitle · ${dayNumber}일차 메모",
+                            color = TextDark,
+                            fontSize = 18.sp,
+                            fontWeight = FontWeight.Bold,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                        Spacer(Modifier.height(4.dp))
+                        Text(text = dateLabel, color = Color.Gray, fontSize = 13.sp)
+                    }
+                    IconButton(onClick = onDismissRequest, modifier = Modifier.size(40.dp)) {
+                        Text("×", color = Color.DarkGray, fontSize = 29.sp)
+                    }
+                }
+
+                Spacer(Modifier.height(20.dp))
+                HorizontalDivider(color = MemoMint.copy(alpha = 0.8f), thickness = 1.dp)
+                Spacer(Modifier.height(16.dp))
+
+                OutlinedTextField(
+                    value = text,
+                    onValueChange = { onTextChange(it.take(1_000)) },
+                    modifier = Modifier.fillMaxWidth().height(220.dp),
+                    placeholder = {
+                        Text(
+                            "이 날의 일정, 준비할 것, 참고 사항 등을\n자유롭게 작성해 보세요.",
+                            color = Color.Gray,
+                            fontSize = 14.sp,
+                            lineHeight = 21.sp
+                        )
+                    },
+                    textStyle = TextStyle(fontSize = 14.sp, lineHeight = 21.sp, color = TextDark),
+                    shape = RoundedCornerShape(16.dp),
+                    colors = OutlinedTextFieldDefaults.colors(
+                        focusedBorderColor = MemoMint,
+                        unfocusedBorderColor = MemoMint,
+                        focusedContainerColor = Color.White,
+                        unfocusedContainerColor = Color.White,
+                        cursorColor = DarkGreen
+                    )
+                )
+
+                Text(
+                    text = "${text.length} / 1,000자",
+                    modifier = Modifier.padding(top = 9.dp),
+                    color = Color.Gray,
+                    fontSize = 12.sp
+                )
+                Spacer(Modifier.height(22.dp))
+
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(12.dp)
+                ) {
+                    Surface(
+                        modifier = Modifier.weight(1f).height(48.dp),
+                        onClick = onDismissRequest,
+                        color = MemoMintPale,
+                        shape = RoundedCornerShape(12.dp)
+                    ) {
+                        Box(contentAlignment = Alignment.Center) {
+                            Text("취소", color = DarkGreen, fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
+                        }
+                    }
+                    Surface(
+                        modifier = Modifier.weight(1f).height(48.dp),
+                        onClick = onSave,
+                        color = MemoMint,
+                        shape = RoundedCornerShape(12.dp)
+                    ) {
+                        Box(contentAlignment = Alignment.Center) {
+                            Text("저장하기", color = DarkGreen, fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// 외부 아이콘 패키지 없이 Compose Canvas로 그린 메모 아이콘
+@Composable
+private fun MemoNotebookIcon(color: Color, modifier: Modifier = Modifier) {
+    Canvas(modifier = modifier) {
+        val w = size.width
+        val h = size.height
+        val line = 1.8.dp.toPx()
+        drawRoundRect(
+            color = color,
+            topLeft = Offset(w * 0.16f, h * 0.20f),
+            size = Size(w * 0.61f, h * 0.69f),
+            style = Stroke(width = line)
+        )
+        for (i in 0..2) {
+            val x = w * (0.29f + i * 0.17f)
+            drawLine(color, Offset(x, h * 0.10f), Offset(x, h * 0.30f), strokeWidth = line)
+        }
+        for (i in 0..2) {
+            val y = h * (0.43f + i * 0.14f)
+            drawLine(color, Offset(w * 0.29f, y), Offset(w * 0.62f, y), strokeWidth = line)
+        }
+        drawLine(
+            color, Offset(w * 0.58f, h * 0.82f), Offset(w * 0.90f, h * 0.43f),
+            strokeWidth = 3.0.dp.toPx(), cap = StrokeCap.Round
+        )
+    }
+}
 
 // ========================================
 // Android Studio Preview
