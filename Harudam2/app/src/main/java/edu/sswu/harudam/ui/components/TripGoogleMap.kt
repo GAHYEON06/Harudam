@@ -40,6 +40,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
@@ -100,6 +101,8 @@ fun TripGoogleMap(
             expirationExtendedDuration = 7L * 24 * 60 * 60 * 1000
         }
         MapView(context).apply {
+            outlineProvider = android.view.ViewOutlineProvider.BOUNDS
+            clipToOutline = true
             setTileSource(TileSourceFactory.MAPNIK)
             setMultiTouchControls(true)
             zoomController.setVisibility(CustomZoomButtonsController.Visibility.NEVER)
@@ -187,7 +190,7 @@ fun TripGoogleMap(
     Box(modifier = modifier.clip(RoundedCornerShape(10.dp)).background(MapIvory)
         .semantics { contentDescription = "여행 장소 지도" }) {
         Column(Modifier.fillMaxSize()) {
-            AndroidView(factory = { map }, modifier = Modifier.fillMaxWidth().weight(1f))
+            AndroidView(factory = { map }, modifier = Modifier.fillMaxWidth().weight(1f).clipToBounds())
             Surface(color = MapIvory) {
                 Text("© OpenStreetMap contributors", color = MapBrown, fontSize = 10.sp,
                     modifier = Modifier.fillMaxWidth().clickable {

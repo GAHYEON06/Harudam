@@ -344,6 +344,8 @@ fun AppNavGraph(sharedLink: String? = null, onSharedLinkConsumed: () -> Unit = {
                 importResult = travel.importResult,
                 onImportConsumed = travel::consumeImportResult,
                 onSearchPlaces = travel::searchPlaces,
+                catalogSummary = travel.catalogSummary,
+                onImportCatalog = { travel.importCatalog(it) },
                 onConfirmPlacesClick = { draft ->
                     travel.createTrip(draft) {
                         selectedTripId = travel.trip?.id

@@ -19,7 +19,7 @@ class TravelRepository(
     private val auth: FirebaseAuth = FirebaseAuth.getInstance(),
     private val store: LocalTravelStore = HarudamApplication.instance.travelStore
 ) {
-    private val searchService = edu.sswu.harudam.util.PlaceSearchService()
+    private val placeCatalog = edu.sswu.harudam.local.OfflinePlaceCatalog(HarudamApplication.instance)
     private var sessionGeneration = 0L
     private val subscriptions = mutableSetOf<Job>()
     fun clearSession() {
@@ -63,7 +63,9 @@ class TravelRepository(
             store.getTrip(owner, id)
         } else loaded
     }
-    suspend fun searchPlaces(query: String): List<PlaceDraft> = withOwner { searchService.search(query) }
+    suspend fun searchPlaces(query: String): List<PlaceDraft> = withOwner { placeCatalog.search(query) }
+    suspend fun catalogInfo() = placeCatalog.info()
+    suspend fun importCatalog(uri: android.net.Uri) = withOwner { placeCatalog.importFile(uri) }
     suspend fun saveDailyMemo(trip: TravelTrip, date: String, text: String): Unit =
         withOwner { store.saveDailyMemo(it, trip, date, text) }
     suspend fun createTrip(draft: TripDraft): String = withOwner { store.createTrip(it, draft) }

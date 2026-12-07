@@ -4,6 +4,7 @@ Kotlin/Jetpack Compose Android 여행 일정 앱입니다. Android Studio에서 
 
 ## 현재 기능
 
+- 2026-12-07: [전국 매장 오프라인 검색](docs/OFFLINE_PLACES.md)을 추가했습니다. 공식 공공데이터 ZIP을 한 번 불러오면 API 키·검색 서버 없이 매장을 검색하고, 검색 결과를 지도에 미리 표시한 뒤 선택한 장소를 Google 지도에서 열 수 있습니다. 대형 검색 데이터는 APK와 별도로 제공합니다.
 - 2026-12-03 `feature/fe-ui-update` 화면을 BE에 연결했습니다. 장소 이름 검색(Photon/OpenStreetMap), 실제 검색 결과 선택과 지도 표시, Room 날짜별 메모, 메모를 포함한 일정 이미지 공유를 지원합니다. [구현 범위와 검증 방법](docs/FRONTEND_BACKEND_20261203.md).
 - `edu.sswu.harudam` 패키지 및 앱 ID.
 - Firebase 이메일 회원가입·로그인과 Google 로그인 연결. 사용자 프로필은 기존 Firebase 연결을 유지합니다.

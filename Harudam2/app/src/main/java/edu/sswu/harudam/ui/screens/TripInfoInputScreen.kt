@@ -1,5 +1,10 @@
 package edu.sswu.harudam.ui.screens
 
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.relocation.BringIntoViewRequester
+import androidx.compose.foundation.relocation.bringIntoViewRequester
+
 import android.content.Context
 import android.content.Intent
 import android.net.Uri
@@ -143,7 +148,12 @@ fun TripInfoInputScreen(
     sharedLink: String? = null,
     onSharedLinkConsumed: () -> Unit = {},
     onSearchPlaces: ((String, (List<PlaceDraft>, String?) -> Unit) -> Unit)? = null,
+    catalogSummary: String? = null,
+    onImportCatalog: ((Uri) -> Unit)? = null,
 ) {
+    val catalogPicker = if (onImportCatalog != null) rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        uri?.let { onImportCatalog?.invoke(it) }
+    } else null
     val createRequestId = rememberSaveable { UUID.randomUUID().toString() }
     var submittedDraftJson by rememberSaveable { mutableStateOf<String?>(null) }
     val submittedDraft = remember(submittedDraftJson) {
@@ -169,6 +179,9 @@ fun TripInfoInputScreen(
     var searchMessage by rememberSaveable { mutableStateOf<String?>(null) }
     var searching by remember { mutableStateOf(false) }
     var searchGeneration by remember { mutableStateOf(0) }
+    var selectedMapPlaceId by remember { mutableStateOf<String?>(null) }
+    val mapBringIntoView = remember { BringIntoViewRequester() }
+    val mapScope = rememberCoroutineScope()
     val mockSearch = onSearchPlaces == null
     val importedPlaces = rememberSaveable(saver = ImportedPlacesSaver) {
         mutableStateListOf<ImportedPlaceUi>()
@@ -268,6 +281,7 @@ fun TripInfoInputScreen(
                             searchGeneration++
                             searching = false
                             searchResults.clear()
+                            selectedMapPlaceId = null
                             searchMessage = null
                         }
                     },
@@ -287,9 +301,10 @@ fun TripInfoInputScreen(
                                         searching = false
                                         searchResults.clear()
                                         searchResults.addAll(results)
+                                        selectedMapPlaceId = null
                                         searchMessage = error ?: if (results.isEmpty())
-                                            "검색 결과가 없어요. 지역명과 장소명을 함께 입력해 주세요."
-                                        else "검색 결과에서 장소를 선택해 주세요. © OpenStreetMap contributors · Photon"
+                                            "검색 결과가 없어요. 지역명을 붙여 검색하거나 장소를 직접 입력해 주세요. 데이터 기준일 이후 매장은 빠질 수 있어요."
+                                        else "검색 결과에서 장소를 선택해 주세요. · 소상공인시장진흥공단"
                                     }
                                 }
                             }
@@ -306,6 +321,10 @@ fun TripInfoInputScreen(
                         if (editable && importedPlaces.size < 100 && importedPlaces.none { sameSearchPlace(it, place) }) {
                             importedPlaces.add(place)
                         }
+                    },
+                    onViewSearchPlace = { place ->
+                        selectedMapPlaceId = place.id
+                        mapScope.launch { mapBringIntoView.bringIntoView() }
                     },
                     sharedUrl = placeListUrl,
                     onSharedUrlClick = {
@@ -324,8 +343,30 @@ fun TripInfoInputScreen(
                     editable = editable,
                 )
                 Spacer(Modifier.height(18.dp))
-                TripGoogleMap(places = importedPlaces.map { it.asMapTravelPlace() },
-                    modifier = Modifier.fillMaxWidth().height(160.dp))
+                if (onImportCatalog != null) {
+                    Text(catalogSummary.orEmpty(), color = CreateSubtext, fontSize = 11.sp)
+                    TextButton(onClick = { catalogPicker?.launch(arrayOf("*/*")) }, enabled = editable) {
+                        Text("전국 장소 데이터 불러오기", fontSize = 12.sp)
+                    }
+                }
+                TextButton(enabled = tripInfoComplete && editable, onClick = {
+                    manualName = searchQuery.trim().take(100)
+                    manualAddress = ""
+                    manualSourceUrl = ""
+                    reviewPlaceJson = null
+                    editingPlaceId = null
+                    importWarning = null
+                    showManualEntry = true
+                }) { Text("검색되지 않는 장소 직접 입력", fontSize = 12.sp) }
+                val mapPlaces = if (searchResults.isNotEmpty()) searchResults.toList() else importedPlaces.toList()
+                if (searchResults.isNotEmpty()) {
+                    Text("검색 결과 ${searchResults.size}곳 · 목록의 지도 버튼이나 지도 핀을 눌러 선택해 주세요.",
+                        color = CreateSubtext, fontSize = 11.sp)
+                }
+                TripGoogleMap(places = mapPlaces.map { it.asMapTravelPlace() },
+                    selectedPlaceId = selectedMapPlaceId,
+                    onPlaceSelected = { selectedMapPlaceId = it },
+                    modifier = Modifier.fillMaxWidth().height(220.dp).bringIntoViewRequester(mapBringIntoView))
                 Spacer(Modifier.height(14.dp))
                 Text(
                     text = "여행 장소 ${importedPlaces.size}",
@@ -820,6 +861,7 @@ private fun CreateTripForm(
     mockSearch: Boolean,
     searchMessage: String?,
     onSelectPlace: (PlaceDraft) -> Unit,
+    onViewSearchPlace: (PlaceDraft) -> Unit,
     sharedUrl: String,
     onSharedUrlClick: () -> Unit,
     placeUrlMessage: String?,
@@ -979,9 +1021,9 @@ private fun CreateTripForm(
                     Column(Modifier.heightIn(max = 240.dp).verticalScroll(rememberScrollState())) {
                         searchResults.forEachIndexed { index, place ->
                             val added = selectedPlaces.any { sameSearchPlace(it, place) }
-                            SearchPlaceRow(place, added, placesEnabled && selectedPlaces.size < 100) {
-                                onSelectPlace(place)
-                            }
+                            SearchPlaceRow(place, added, placesEnabled && selectedPlaces.size < 100,
+                                onAdd = { onSelectPlace(place) },
+                                onViewMap = { onViewSearchPlace(place) })
                             if (index != searchResults.lastIndex) {
                                 Box(Modifier.fillMaxWidth().padding(horizontal = 10.dp).height(1.dp).background(CreateBorder))
                             }
@@ -1019,7 +1061,8 @@ private fun SearchPlaceRow(
     place: PlaceDraft,
     added: Boolean,
     enabled: Boolean,
-    onAdd: () -> Unit
+    onAdd: () -> Unit,
+    onViewMap: () -> Unit
 ) {
     Row(
         modifier = Modifier.fillMaxWidth().padding(horizontal = 10.dp, vertical = 7.dp),
@@ -1031,6 +1074,9 @@ private fun SearchPlaceRow(
                 fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
             Text(place.address.ifBlank { "주소 정보 없음" }, color = CreateSubtext,
                 fontSize = 11.sp, maxLines = 2, overflow = TextOverflow.Ellipsis)
+        }
+        TextButton(onClick = onViewMap) {
+            Text("지도", color = Color(0xFF4A8C76), fontSize = 12.sp)
         }
         TextButton(onClick = onAdd, enabled = enabled && !added) {
             Text(if (added) "✓" else "+", fontSize = 20.sp,

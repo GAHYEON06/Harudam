@@ -23,6 +23,18 @@ class TravelViewModel : ViewModel() {
     private var generation = 0L
     private var registration: TripSubscription? = null
     private var searchJob: Job? = null
+    var catalogSummary by mutableStateOf("전국 장소 데이터 파일을 불러오면 API 없이 검색할 수 있어요.")
+        private set
+    init {
+        viewModelScope.launch {
+            try { repository.catalogInfo()?.let { catalogSummary = it.summary } }
+            catch (_: Exception) { catalogSummary = "장소 데이터를 다시 불러와 주세요." }
+        }
+    }
+    fun importCatalog(uri: android.net.Uri) = launchRequest {
+        searchJob?.cancel()
+        catalogSummary = repository.importCatalog(uri).summary
+    }
     var trips by mutableStateOf<List<TravelTrip>>(emptyList())
         private set
     var trip by mutableStateOf<TravelTrip?>(null)
