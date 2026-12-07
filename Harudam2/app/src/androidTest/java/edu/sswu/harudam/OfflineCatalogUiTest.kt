@@ -68,6 +68,41 @@ class OfflineCatalogUiTest {
         assertEquals("35.16,129.16", captured.get().data!!.getQueryParameter("query"))
     }
 
+    @Test fun repeatedSearchAndAddKeepsFormResponsive() {
+        val captured = AtomicReference<Intent>()
+        var count = 0
+        prepareSearch("첫번째", { q ->
+            count++
+            listOf(PlaceDraft("repeat:$count", "$q 결과", latitude = 37.59 + count * 0.001, longitude = 127.01))
+        }, captured)
+        repeat(5) { index ->
+            compose.onNodeWithText("+", substring = false).performSemanticsAction(SemanticsActions.OnClick) { it() }
+            compose.onNodeWithText("여행 장소 ${index + 1}").assertExists()
+            compose.onNode(hasSetTextAction() and hasText(if (index == 0) "첫번째" else "검색$index"))
+                .performTextReplacement("검색${index + 1}")
+            compose.onNodeWithText("검색", substring = false).performSemanticsAction(SemanticsActions.OnClick) { it() }
+            compose.waitForIdle()
+        }
+        assertEquals(6, count)
+    }
+
+    @Test fun privacyViewOpensAndClosesWithoutGivingConsent() {
+        var agreed = false
+        compose.setContent {
+            MaterialTheme {
+                edu.sswu.harudam.ui.screens.SignUpScreen(
+                    uiState = edu.sswu.harudam.viewmodel.SignUpUiState(),
+                    onEmailChange = {}, onPasswordChange = {}, onAgreementChange = { agreed = it })
+            }
+        }
+        compose.onNodeWithText("보기").performClick()
+        compose.onNodeWithText("개인정보 수집·이용 안내").assertIsDisplayed()
+        compose.onNodeWithText("닫기").performClick()
+        compose.onNodeWithText("개인정보 수집·이용 안내").assertDoesNotExist()
+        assertFalse(agreed)
+        compose.onNodeWithText("보기").assertIsDisplayed()
+    }
+
     @Test fun actualCatalogSearchPreviewsBonCrepeOnMapAndOpensGoogle() {
         assumeTrue(InstrumentationRegistry.getArguments().getString("realCatalog") == "true")
         val context = InstrumentationRegistry.getInstrumentation().targetContext
@@ -88,5 +123,14 @@ class OfflineCatalogUiTest {
         }
         compose.onNodeWithText("Google 지도에서 열기").performSemanticsAction(SemanticsActions.OnClick) { it() }
         assertEquals("${actual.first().latitude},${actual.first().longitude}", captured.get().data!!.getQueryParameter("query"))
+        compose.onNodeWithText("+", substring = false).performSemanticsAction(SemanticsActions.OnClick) { it() }
+        compose.onNodeWithText("여행 장소 1").assertExists()
+        compose.onNode(hasSetTextAction() and hasText("본크레페")).performTextReplacement("그릭")
+        compose.onNodeWithText("검색", substring = false).performSemanticsAction(SemanticsActions.OnClick) { it() }
+        compose.onAllNodesWithText("+", substring = false)[0].performSemanticsAction(SemanticsActions.OnClick) { it() }
+        compose.onNodeWithText("여행 장소 2").assertExists()
+        compose.onNode(hasSetTextAction() and hasText("그릭")).performTextReplacement("다음 장소")
+        compose.onNode(hasSetTextAction() and hasText("다음 장소")).assertExists()
+
     }
 }

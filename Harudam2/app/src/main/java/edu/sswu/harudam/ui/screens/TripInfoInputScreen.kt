@@ -43,6 +43,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.style.TextOverflow
@@ -159,6 +160,7 @@ fun TripInfoInputScreen(
     val submittedDraft = remember(submittedDraftJson) {
         submittedDraftJson?.let(::savedTripDraft)
     }
+    val focusManager = LocalFocusManager.current
     val editable = !isLoading && submittedDraft == null
     var showDateSheet by rememberSaveable { mutableStateOf(false) }
     var showManualEntry by rememberSaveable { mutableStateOf(false) }
@@ -288,6 +290,7 @@ fun TripInfoInputScreen(
                     onSearchClick = {
                         val query = searchQuery.trim()
                         if (editable && tripInfoComplete && query.length >= 2 && !searching) {
+                            focusManager.clearFocus()
                             val search = onSearchPlaces
                             if (search == null) {
                                 searchMessage = "장소 검색을 사용할 수 없어요. 잠시 후 다시 시도해 주세요."
@@ -319,6 +322,7 @@ fun TripInfoInputScreen(
                     searchMessage = searchMessage,
                     onSelectPlace = { place ->
                         if (editable && importedPlaces.size < 100 && importedPlaces.none { sameSearchPlace(it, place) }) {
+                            focusManager.clearFocus()
                             importedPlaces.add(place)
                         }
                     },

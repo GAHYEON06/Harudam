@@ -167,8 +167,10 @@ fun TripGoogleMap(
             })
         }
         val target = markers.firstOrNull { it.place.id == selected }
-        // Post after layout so bounds use the actual map dimensions.
-        val updateCamera = Runnable {
+        // A posted task can run before measurement, especially when the IME resizes the form.
+        // Never pass zero/negative available dimensions to osmdroid (logarithmic zoom).
+        fun updateCamera() {
+            if (map.width <= 0 || map.height <= 0) return
             if (target != null || markers.size == 1) {
                 val point = target ?: markers.first()
                 map.controller.setZoom(15.0)
@@ -176,15 +178,26 @@ fun TripGoogleMap(
             } else if (markers.isNotEmpty()) {
                 map.zoomToBoundingBox(BoundingBox.fromGeoPoints(markers.map {
                     GeoPoint(it.location.latitude, it.location.longitude)
-                }), false, (48 * density).toInt(), 16.0, null)
+                }), false, cameraPadding(map.width, map.height, (48 * density).toInt()), 16.0, null)
             } else {
                 map.controller.setZoom(2.0)
                 map.controller.setCenter(GeoPoint(0.0, 0.0))
             }
         }
-        map.post(updateCamera)
+        val update = Runnable { updateCamera() }
+        val layoutListener = android.view.View.OnLayoutChangeListener { _, l, t, r, b, oldL, oldT, oldR, oldB ->
+            if (r - l != oldR - oldL || b - t != oldB - oldT) {
+                map.removeCallbacks(update)
+                map.post(update)
+            }
+        }
+        map.addOnLayoutChangeListener(layoutListener)
+        map.post(update)
         map.invalidate()
-        onDispose { map.removeCallbacks(updateCamera) }
+        onDispose {
+            map.removeCallbacks(update)
+            map.removeOnLayoutChangeListener(layoutListener)
+        }
     }
 
     Box(modifier = modifier.clip(RoundedCornerShape(10.dp)).background(MapIvory)
@@ -256,3 +269,7 @@ private fun numberedMarker(number: Int, selected: Boolean, density: Float): Bitm
     canvas.drawText(number.toString(), center, center - (paint.ascent() + paint.descent()) / 2f, paint)
     return bitmap
 }
+
+// Leave a strictly positive viewport even in a short map above an open keyboard.
+internal fun cameraPadding(width: Int, height: Int, requested: Int): Int =
+    requested.coerceAtLeast(0).coerceAtMost((minOf(width, height).coerceAtLeast(1) - 1) / 2)
