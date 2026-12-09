@@ -10,6 +10,7 @@ import androidx.credentials.exceptions.GetCredentialCancellationException
 import androidx.credentials.exceptions.GetCredentialProviderConfigurationException
 import androidx.credentials.exceptions.GetCredentialUnsupportedException
 import androidx.credentials.exceptions.NoCredentialException
+import com.google.android.libraries.identity.googleid.GetGoogleIdOption
 import com.google.android.libraries.identity.googleid.GetSignInWithGoogleOption
 import com.google.android.libraries.identity.googleid.GoogleIdTokenCredential
 import com.google.android.libraries.identity.googleid.GoogleIdTokenParsingException
@@ -142,10 +143,23 @@ class AuthRepository {
             val request = GetCredentialRequest.Builder()
                 .addCredentialOption(option)
                 .build()
-            val result = CredentialManager.create(activity).getCredential(
-                context = activity,
-                request = request
-            )
+            val manager = CredentialManager.create(activity)
+            val result = try {
+                manager.getCredential(context = activity, request = request)
+            } catch (exception: NoCredentialException) {
+                android.util.Log.w("HarudamAuth", "Google button flow returned no credential; trying account chooser")
+                val fallback = GetGoogleIdOption.Builder()
+                    .setServerClientId(webClientId)
+                    .setFilterByAuthorizedAccounts(false)
+                    .setAutoSelectEnabled(false)
+                    .build()
+                manager.getCredential(
+                    context = activity,
+                    request = GetCredentialRequest.Builder()
+                        .addCredentialOption(fallback)
+                        .build()
+                )
+            }
 
             check(attempt == authGeneration) { "로그인 요청이 변경됐어요. 다시 시도해 주세요." }
             val credential = result.credential
@@ -155,6 +169,7 @@ class AuthRepository {
             ) { "Google 로그인 응답을 확인하지 못했어요." }
 
             val googleCredential = GoogleIdTokenCredential.createFrom(credential.data)
+            android.util.Log.i("HarudamAuth", "Google ID token received; starting Firebase authentication")
             signInTask = auth.signInWithCredential(
                 GoogleAuthProvider.getCredential(googleCredential.idToken, null)
             )
@@ -162,6 +177,7 @@ class AuthRepository {
                 "Google 로그인 결과를 확인하지 못했어요."
             }
             signedInUser = user
+            android.util.Log.i("HarudamAuth", "Firebase authentication succeeded; ensuring user profile")
             check(attempt == authGeneration && auth.currentUser?.uid == user.uid) {
                 "로그인 계정이 변경됐어요. 다시 시도해 주세요."
             }
@@ -173,7 +189,8 @@ class AuthRepository {
                     onSuccess = {
                         if (continuation.isActive) continuation.resume(Unit)
                     },
-                    onError = {
+                    onError = { error ->
+                        android.util.Log.w("HarudamAuth", "Profile transaction failed: "+ error.javaClass.simpleName + " / " + (error as? com.google.firebase.firestore.FirebaseFirestoreException)?.code)
                         if (continuation.isActive) continuation.resumeWithException(
                             IllegalStateException(
                                 "사용자 정보를 저장하지 못했어요. Firestore 연결을 확인해 주세요."
@@ -194,6 +211,12 @@ class AuthRepository {
             }
             throw cancelled
         } catch (exception: Exception) {
+            // Log only exception type and status, never credentials or account data.
+            android.util.Log.w("HarudamAuth", "Google authentication failed: " +
+                exception.javaClass.simpleName + " / " +
+                ((exception as? FirebaseAuthException)?.errorCode
+                    ?: (exception as? androidx.credentials.exceptions.GetCredentialException)?.type
+                    ?: "unknown"))
             if (signedInUser != null && attempt == authGeneration &&
                 auth.currentUser?.uid == signedInUser.uid
             ) {
@@ -214,7 +237,7 @@ class AuthRepository {
     }
 
     private fun googleErrorMessage(exception: Exception): String = when (exception) {
-        is GetCredentialCancellationException -> "Google 로그인을 취소했어요."
+        is GetCredentialCancellationException -> "Google 인증이 완료되지 않았어요. 다시 시도해 주세요. 계속 실패하면 앱 서명 및 Google 계정 설정을 확인해 주세요."
         is NoCredentialException -> "사용할 Google 계정이 없어요. 기기에 계정을 추가해 주세요."
         is GetCredentialProviderConfigurationException,
         is GetCredentialUnsupportedException ->
