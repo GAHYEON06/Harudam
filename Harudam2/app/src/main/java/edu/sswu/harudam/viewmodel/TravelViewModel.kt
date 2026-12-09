@@ -23,12 +23,12 @@ class TravelViewModel : ViewModel() {
     private var generation = 0L
     private var registration: TripSubscription? = null
     private var searchJob: Job? = null
-    var catalogSummary by mutableStateOf("전국 장소 데이터 파일을 불러오면 API 없이 검색할 수 있어요.")
+    var catalogSummary by mutableStateOf("전국 장소 검색 · 처음 검색할 때 포함된 데이터를 자동으로 준비해요.")
         private set
     init {
         viewModelScope.launch {
             try { repository.catalogInfo()?.let { catalogSummary = it.summary } }
-            catch (_: Exception) { catalogSummary = "장소 데이터를 다시 불러와 주세요." }
+            catch (_: Exception) { catalogSummary = "장소 데이터를 확인하지 못했어요. 다시 검색해 주세요." }
         }
     }
     fun importCatalog(uri: android.net.Uri) = launchRequest {
@@ -96,11 +96,21 @@ class TravelViewModel : ViewModel() {
         val startedGeneration = generation
         searchJob = viewModelScope.launch {
             try {
-                val results = repository.searchPlaces(query)
+                val results = repository.searchPlaces(query) { percent ->
+                    kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Main.immediate) {
+                        if (startedGeneration == generation) catalogSummary =
+                            if (percent < 100) "전국 장소 데이터 준비 중 $percent% · 처음 한 번만 필요해요."
+                            else "전국 장소 데이터를 준비했어요. 검색 중…"
+                    }
+                }
+                repository.catalogInfo()?.let { catalogSummary = it.summary }
                 if (startedGeneration == generation) complete(results, null)
             } catch (cancelled: CancellationException) { throw cancelled }
             catch (exception: Exception) {
-                if (startedGeneration == generation) complete(emptyList(), errorText(exception))
+                if (startedGeneration == generation) {
+                    catalogSummary = "장소 검색을 완료하지 못했어요. 다시 검색해 주세요."
+                    complete(emptyList(), errorText(exception))
+                }
             }
         }
     }

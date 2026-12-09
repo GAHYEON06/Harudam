@@ -63,7 +63,8 @@ class TravelRepository(
             store.getTrip(owner, id)
         } else loaded
     }
-    suspend fun searchPlaces(query: String): List<PlaceDraft> = withOwner { placeCatalog.search(query) }
+    suspend fun searchPlaces(query: String, onProgress: suspend (Int) -> Unit = {}): List<PlaceDraft> =
+        withOwner { placeCatalog.search(query, onProgress) }
     suspend fun catalogInfo() = placeCatalog.info()
     suspend fun importCatalog(uri: android.net.Uri) = withOwner { placeCatalog.importFile(uri) }
     suspend fun saveDailyMemo(trip: TravelTrip, date: String, text: String): Unit =

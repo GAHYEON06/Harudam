@@ -1,11 +1,64 @@
+import java.io.File
+import java.nio.file.Files
+import java.nio.file.StandardCopyOption
+import java.net.URI
+import java.security.MessageDigest
+
+
 plugins {
     alias(libs.plugins.android.application)
     alias(libs.plugins.kotlin.compose)
     id("com.google.gms.google-services")
 }
 
+abstract class PreparePlaceCatalog : DefaultTask() {
+    @get:Input abstract val archiveUrl: Property<String>
+    @get:Input abstract val archiveSha256: Property<String>
+    @get:Input @get:Optional abstract val localArchive: Property<String>
+    @get:OutputDirectory abstract val assetsDirectory: DirectoryProperty
+
+    @TaskAction fun prepare() {
+        val target = assetsDirectory.file("places/catalog.zip").get().asFile
+        target.parentFile.mkdirs()
+        val temporary = File(target.parentFile, "catalog.download")
+        try {
+            val source = localArchive.orNull?.let { File(it).inputStream() } ?: run {
+                val connection = URI(archiveUrl.get()).toURL().openConnection().apply {
+                    connectTimeout = 30_000
+                    readTimeout = 120_000
+                }
+                connection.getInputStream()
+            }
+            val digest = MessageDigest.getInstance("SHA-256")
+            source.buffered().use { input ->
+                temporary.outputStream().buffered().use { output ->
+                    val buffer = ByteArray(1024 * 1024)
+                    while (true) {
+                        val count = input.read(buffer)
+                        if (count < 0) break
+                        digest.update(buffer, 0, count)
+                        output.write(buffer, 0, count)
+                    }
+                }
+            }
+            val actual = digest.digest().joinToString("") { "%02x".format(it) }
+            check(actual == archiveSha256.get()) { "Place catalog checksum mismatch; build stopped." }
+            Files.move(temporary.toPath(), target.toPath(), StandardCopyOption.REPLACE_EXISTING)
+        } finally { temporary.delete() }
+    }
+}
+
+val preparePlaceCatalog = tasks.register<PreparePlaceCatalog>("preparePlaceCatalog") {
+    archiveUrl.set("https://github.com/GAHYEON06/Harudam/releases/download/places-20260930/Harudam-places-KR-20260930.zip")
+    archiveSha256.set("77981bde1e57266df6435c6a81b2e06dcb89d9e4f0ee53b803bb9dbed24c25b4")
+    localArchive.set(providers.gradleProperty("placeCatalogArchive"))
+    assetsDirectory.set(layout.buildDirectory.dir("generated/placeCatalogAssets"))
+}
+tasks.named("preBuild") { dependsOn(preparePlaceCatalog) }
+
 android {
     namespace = "edu.sswu.harudam"
+    androidResources { noCompress += "zip" }
     compileSdk {
         version = release(37)
     }
@@ -14,8 +67,8 @@ android {
         applicationId = "edu.sswu.harudam"
         minSdk = 24
         targetSdk = 37
-        versionCode = 1
-        versionName = "1.0"
+        versionCode = 2
+        versionName = "1.1"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         buildConfigField(
@@ -51,6 +104,12 @@ android {
     buildFeatures {
         compose = true
         buildConfig = true
+    }
+}
+
+androidComponents {
+    onVariants(selector().all()) { variant ->
+        variant.sources.assets?.addGeneratedSourceDirectory(preparePlaceCatalog) { it.assetsDirectory }
     }
 }
 

@@ -350,7 +350,7 @@ fun TripInfoInputScreen(
                 if (onImportCatalog != null) {
                     Text(catalogSummary.orEmpty(), color = CreateSubtext, fontSize = 11.sp)
                     TextButton(onClick = { catalogPicker?.launch(arrayOf("*/*")) }, enabled = editable) {
-                        Text("전국 장소 데이터 불러오기", fontSize = 12.sp)
+                        Text("장소 데이터 파일로 교체 (선택)", fontSize = 12.sp)
                     }
                 }
                 TextButton(enabled = tripInfoComplete && editable, onClick = {

@@ -25,12 +25,16 @@ data class PlaceCatalogInfo(val count: Long, val date: String) {
 }
 
 /** Separate read-only public-data catalog. Never opens the user's Room travel database. */
-class OfflinePlaceCatalog(context: Context, private val fileName: String = "harudam-place-catalog.db") {
+class OfflinePlaceCatalog(context: Context, private val fileName: String = "harudam-place-catalog.db",
+    private val useBundledCatalog: Boolean = fileName == "harudam-place-catalog.db") {
     private val context = context.applicationContext
     private val destination get() = File(context.filesDir, fileName)
     private val mutex = Mutex()
 
     companion object {
+        private val bundledInstallMutex = Mutex()
+        private const val BUNDLED_DATABASE_BYTES = 1_039_372_288L
+        private const val BUNDLED_DATABASE_SHA256 = "aa9ead164096112f01a1b6951e2fdc7ff414f4263b0063f7e63f2f87bdc5b293"
         private const val MAX_FILE_BYTES = 1_600_000_000L
         internal fun normalize(value: String): String =
             Normalizer.normalize(value, Normalizer.Form.NFKC).lowercase(Locale.ROOT)
@@ -50,13 +54,37 @@ class OfflinePlaceCatalog(context: Context, private val fileName: String = "haru
         }
     }
 
-    suspend fun search(query: String): List<PlaceDraft> = withContext(Dispatchers.IO) {
+    private suspend fun ensureBundledCatalog(onProgress: suspend (Int) -> Unit) {
+        if (!useBundledCatalog || destination.isFile) return
+        bundledInstallMutex.withLock {
+            if (destination.isFile) return@withLock
+            onProgress(0)
+            check(StatFs(context.filesDir.path).availableBytes > BUNDLED_DATABASE_BYTES + 64L * 1024 * 1024) {
+                "첫 장소 검색에 약 1.1GB의 여유 공간이 필요해요. 기기 공간을 확보한 뒤 다시 검색해 주세요."
+            }
+            context.assets.open("places/catalog.zip").use { asset ->
+                ZipInputStream(BufferedInputStream(asset, 256 * 1024)).use { zip ->
+                    val entry = zip.nextEntry
+                    check(entry != null && entry.name == "Harudam-places-KR-20260930.db") {
+                        "앱에 포함된 장소 데이터를 읽지 못했어요. 최신 앱을 다시 설치해 주세요."
+                    }
+                    install(zip, BUNDLED_DATABASE_SHA256) { copied ->
+                        onProgress((copied * 100 / BUNDLED_DATABASE_BYTES).toInt().coerceIn(0, 99))
+                    }
+                }
+            }
+            onProgress(100)
+        }
+    }
+
+    suspend fun search(query: String, onProgress: suspend (Int) -> Unit = {}): List<PlaceDraft> = withContext(Dispatchers.IO) {
         val trimmed = query.trim()
         require(trimmed.length in 2..100) { "검색어를 2~100자로 입력해 주세요." }
         val terms = terms(trimmed)
         require(terms.isNotEmpty() && terms.size <= 8) { "지역과 장소 이름을 간단히 입력해 주세요." }
+        ensureBundledCatalog(onProgress)
         mutex.withLock {
-            check(destination.isFile) { "전국 장소 데이터 파일을 먼저 불러와 주세요. API 키는 필요하지 않아요." }
+            check(destination.isFile) { "장소 데이터를 준비하지 못했어요. 다시 검색해 주세요." }
             currentCoroutineContext().ensureActive()
             open(destination).use { db ->
                 readInfo(db)
@@ -120,12 +148,15 @@ class OfflinePlaceCatalog(context: Context, private val fileName: String = "haru
         }
     }
 
-    internal suspend fun install(input: InputStream): PlaceCatalogInfo = withContext(Dispatchers.IO) {
+    internal suspend fun install(input: InputStream, expectedSha256: String? = null,
+        onProgress: suspend (Long) -> Unit = {}): PlaceCatalogInfo = withContext(Dispatchers.IO) {
         mutex.withLock {
             val temporary = File(context.filesDir, ".catalog-${UUID.randomUUID()}.tmp")
             try {
                 val available = StatFs(context.filesDir.path).availableBytes
                 var copied = 0L
+                var reported = 0L
+                val digest = java.security.MessageDigest.getInstance("SHA-256")
                 temporary.outputStream().use { output ->
                     val buffer = ByteArray(256 * 1024)
                     while (true) {
@@ -135,19 +166,34 @@ class OfflinePlaceCatalog(context: Context, private val fileName: String = "haru
                         copied += count
                         require(copied <= MAX_FILE_BYTES) { "장소 데이터 파일은 최대 1.6GB까지 지원해요." }
                         check(copied + 32 * 1024 * 1024 < available) { "장소 데이터를 저장할 기기 공간이 부족해요." }
+                        digest.update(buffer, 0, count)
                         output.write(buffer, 0, count)
+                        if (copied - reported >= 16L * 1024 * 1024) {
+                            onProgress(copied)
+                            reported = copied
+                        }
                     }
+                }
+                if (expectedSha256 != null) {
+                    val actual = digest.digest().joinToString("") { "%02x".format(it) }
+                    check(actual == expectedSha256) { "앱의 장소 데이터가 손상됐어요. 최신 앱을 다시 설치해 주세요." }
                 }
                 require(copied >= 4096) { "올바른 SQLite 장소 데이터 파일을 선택해 주세요." }
                 val info = open(temporary).use { db ->
-                    verifyIntegrity(db)
+                    verifyIntegrity(db, deepCheck = expectedSha256 == null)
                     val info = readInfo(db)
-                    val count = db.rawQuery("SELECT COUNT(*) FROM catalog_places", null).use { it.moveToFirst(); it.getLong(0) }
-                    check(count == info.count) { "장소 데이터의 개수 정보가 일치하지 않아요." }
-                    val indexed = db.rawQuery("SELECT COUNT(*) FROM catalog_fts_docsize", null).use { it.moveToFirst(); it.getLong(0) }
-                    check(indexed == count) { "장소 검색 색인의 개수가 일치하지 않아요." }
-                    val regions = db.rawQuery("SELECT COUNT(DISTINCT region) FROM catalog_places", null).use { it.moveToFirst(); it.getInt(0) }
-                    check(regions >= 16) { "전국 데이터가 들어 있는 하루담 파일을 선택해 주세요." }
+                    if (expectedSha256 == null) {
+                        val count = db.rawQuery("SELECT COUNT(*) FROM catalog_places", null).use { it.moveToFirst(); it.getLong(0) }
+                        check(count == info.count) { "장소 데이터의 개수 정보가 일치하지 않아요." }
+                        val indexed = db.rawQuery("SELECT COUNT(*) FROM catalog_fts_docsize", null).use { it.moveToFirst(); it.getLong(0) }
+                        check(indexed == count) { "장소 검색 색인의 개수가 일치하지 않아요." }
+                        val regions = db.rawQuery("SELECT COUNT(DISTINCT region) FROM catalog_places", null).use { it.moveToFirst(); it.getInt(0) }
+                        check(regions >= 16) { "전국 데이터가 들어 있는 하루담 파일을 선택해 주세요." }
+                    } else {
+                        // Exact SHA-256 of the shipped, prevalidated DB replaces redundant
+                        // full-table scans. Still verify Android FTS compatibility below.
+                        check(info.count == 2_753_772L) { "앱의 장소 데이터 개수가 일치하지 않아요." }
+                    }
                     // A real MATCH checks FTS compatibility before replacing a working catalog.
                     db.rawQuery("SELECT docid FROM catalog_fts WHERE catalog_fts MATCH ? LIMIT 1", arrayOf("\"서울\"")).use { it.moveToFirst() }
                     db.rawQuery("SELECT rowid, name_key FROM catalog_places ORDER BY rowid LIMIT 3", null).use { sample ->
@@ -177,12 +223,13 @@ class OfflinePlaceCatalog(context: Context, private val fileName: String = "haru
         }
     }
 
-    private fun verifyIntegrity(db: SQLiteDatabase) {
+    private fun verifyIntegrity(db: SQLiteDatabase, deepCheck: Boolean = true) {
         val schema = db.rawQuery("SELECT sql FROM sqlite_master WHERE name = 'catalog_fts' AND type = 'table'", null)
             .use { if (it.moveToFirst()) it.getString(0).lowercase(Locale.ROOT) else "" }
         check(schema.contains("using fts4") && Regex("content\\s*=\\s*['\"]{2}").containsMatchIn(schema)) {
             "지원하지 않는 장소 검색 색인이에요."
         }
+        if (!deepCheck) return
         // SQLite 3.44+ before ca8de9a304 reports this exact false positive for every
         // valid contentless FTS4 table. Scan ALL results, rejecting every other error;
         // also verify doc counts and actual MATCH samples before installing the file.
